@@ -1,0 +1,19 @@
+# Binaries and release output
+/fleetwork
+/fleetwork-client
+/dist/
+
+# Frontend
+node_modules/
+/web/dist/
+/web/coverage/
+
+# Local configuration and data
+.env
+/data/
+*.db
+*.db-shm
+*.db-wal
+
+# Agent worktrees
+/.claude/worktrees/
