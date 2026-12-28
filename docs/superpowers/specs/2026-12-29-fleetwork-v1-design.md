@@ -1,0 +1,191 @@
+# Fleetwork v1: design
+
+## Context
+
+A developer who runs many coding agents (Claude Code, Codex) on several machines has no single place to see what each is doing. Fleetwork collects their plans and status and shows them live, self-hosted in Docker.
+
+Findings that shaped the design:
+- Built-in todo tools are off by default in both harnesses, so there is nothing to mirror. Agents report through our own MCP tools.
+- Hooks in both harnesses report session identity and activity, can add reminders, and can block a stop once.
+
+**Owner decisions**
+- Hooks + MCP; sub-agent activity only (no sub-lists); moderate enforcement; history and cleanup in v1.
+- The app has its own login with a static password hash from ENV (no Authelia). Fable audits auth once it is fully implemented.
+- Name `fleetwork`, ENV prefix `FW_`, everything configurable through ENV, Docker first.
+- The key page shows ready-to-paste setup commands for Claude and Codex.
+- Remote: `ssh://git@git.skobk.in/skobkin/fleetwork.git`. MIT licence.
+- The Docker image holds only the server. The client and plugin are published in Forgejo releases with GoReleaser.
+
+**Later list:** notifications (browser/ntfy), first prompt as fallback goal, messages to agents, nested sub-agent lists, manual session delete.
+
+**Success:** the overview can be trusted. A dead or forgotten agent never looks active, and reporting costs agents very little.
+
+## Approaches considered
+
+| Approach | Result |
+|---|---|
+| **Hooks + MCP** | **Chosen.** Shows every hooked session, even without a plan |
+| MCP + skill only | Rejected: forgotten or crashed agents are missing or look active |
+| Transcript collector | Rejected: no real plans to read, unstable formats |
+
+## Design
+
+### Model
+The **session** is the main entity; plans are an optional part of it. SQLite tables: `machine_keys`, `sessions`, `plans`, `items`, `subagents`, `events` (append-only, feeds the timeline), `ui_sessions`.
+
+- **Session:** machine, harness, harness session ID, cwd, project, branch, model, state, timestamps. Unique per machine key + harness + harness session ID, so one key can never touch or claim another key's session.
+- **Plan:** goal, reason, status (current or archived), timestamps. A session can have several over time; one is current.
+- **Item:** short ID (unique within the session), text, status (`pending`, `in_progress`, `blocked`, `done`, `cancelled`), note, timestamps for creation, start, finish and last change.
+- **Progress:** `done / (all - cancelled)` of the current plan.
+- **Last change:** last plan or state change. Plain activity is stored and shown separately, so cards don't reshuffle every few seconds.
+- **Project:** name of the main git checkout, so worktrees group with their repo; otherwise the cwd's base name.
+
+### Session state
+| State | Set by |
+|---|---|
+| working | prompt submitted, tool started or finished, or a sub-agent still running |
+| waiting | permission request, input dialog, `AskUserQuestion` |
+| idle | stop, interrupt, stop failure, session start |
+| quiet | was working, but no event for 15 min and no tool in flight |
+| ended | session end, `FW_IDLE_END_HOURS` (default 4) idle or quiet, or 24 h waiting |
+
+- **Long tool calls:** a running tool keeps the session "working" for up to 2 h; the card shows the tool name and its age.
+- **Late events:** each event carries the client's start time, and older events never overwrite a newer state.
+- **Lost endings:** a sub-agent with no activity for 30 min counts as finished. A waiting session is unpinned after 4 h.
+- **Reopening:** any new event reopens an ended session. Clear and fork create a new one.
+- **Context:** after compaction or resume, the current plan is put back into the agent's context.
+
+The exact event-to-state table per harness comes out of a live hook test done before implementation.
+
+### MCP tools (`/mcp`, stateless streamable HTTP)
+- **`plan_set`** `{goal, items:[{id?, text, status?}], reason?}`: creates or revises the plan.
+  - **Revision** (at least one known item ID, plan not finished): known IDs keep their history; omitted unfinished items become `cancelled`; finished items stay as they are.
+  - **New plan** (no known IDs, or the current plan is finished): the old plan is archived with its history, and any unfinished items in it become `cancelled`.
+- **`plan_update`** `{updates:[{id, status?, text?, note?}], add?:[{text, after_id?}]}`: ticks or edits items.
+
+Replies are one line (`4/9 done`) plus any new IDs. No tool lists or reads other sessions. Goal, item text, note, item count and sessions per key all have limits.
+
+### Identity and isolation
+A local `PreToolUse` hook, matching only our two tools, adds `session_id` and `agent_id` to the call and approves it. Without that, the first call would show a permission prompt, or be denied in headless runs. No other tool is ever approved this way.
+
+- **One identity path per harness**, chosen after the live hook test. If Codex can't rewrite the call, it uses the session and thread IDs in `_meta`, which also tell sub-agents apart. If Claude can't, the ID is injected at session start and passed by the model; sub-agents can then only be told not to use the tools.
+- **Registration:** every hook event carries full identity and creates the session if it is missing, so a missed session start or a plugin installed mid-session heals itself.
+- The server rejects unknown sessions, and calls from sub-agents, so they can't overwrite the parent's plan.
+
+### Hook client: `fleetwork-client` (Go)
+Go instead of `sh` + `jq`: it is testable, shares types with the server, and needs nothing else installed. It uses only the standard library, to start fast.
+
+- **Commands:** `configure` (saves URL and key to `~/.config/fleetwork/`, mode `0600`), `hook claude|codex`, `doctor`.
+- **Distribution:** Forgejo releases, built by GoReleaser for Linux and macOS (amd64, arm64) with `checksums.txt`. The Machines page flags clients older than the server.
+- **Privacy:** sends only an allowlist: event, IDs, cwd, project, branch, model, permission mode, tool **name**, notification type, sub-agent type. Never prompts, tool inputs or outputs, or messages.
+- **Cost:** tool events that change nothing are limited to one per 10 s per session, with a local call count included. The client remembers the last state it sent, so anything that changes state goes out at once.
+- **Failure:** 2 s limit, always exits 0. After a failure, routine tool events pause for 60 s. State changes and the hook for our own tools are always sent.
+- **Checks:** `doctor` tests the connection, key, versions, hooks, and that the MCP server is named `fleetwork`, which the hooks depend on.
+- **Safety:** A dead server or missing client never blocks an agent.
+
+### Plugin
+One plugin (`plugin/`) for both harnesses with the hooks and a short skill. Hooks do nothing, silently, if the client isn't installed. It does not include the MCP server, because you register that at user level with the key. Two ways to install, both described in `README.md` for Claude Code and Codex:
+
+- **From Git over HTTPS (default):** add `https://git.skobk.in/skobkin/fleetwork.git` as a marketplace. Updates come through each harness's own update command. Claude needs the `.git` ending to recognise the address.
+- **From a release:** `fleetwork-plugin_<version>.zip` is a complete local marketplace folder. Unpack it and add the folder. This suits pinned or offline installs, but each update is manual, and Codex has no documented way to install from an archive address.
+
+### Enforcement
+- **Session start:** a short instruction (under 150 tokens): plan multi-step work, tick as you go, skip Q&A.
+- **Reminder:** once, after 8 tool calls by the main agent with no plan. Finishing a plan re-arms it for the next task. Not in plan mode, and sub-agent calls don't count.
+- **Stop:** blocked at most once per user turn, if items are `in_progress`. Not when `stop_hook_active` is set or sub-agents are running. The message says to set the item to `done` or `blocked` and then stop, not to continue working, so an agent that is asking you a question doesn't carry on without the answer.
+- **Sub-agents:** told at start not to use the plan tools.
+
+### Web UI
+- **Overview:** cards with goal, progress, counts, state, badges, running sub-agents, last update. Waiting sessions are pinned on top. Sessions with no plan and fewer than 8 tool calls (scripted or trivial runs) sit in a collapsed group, and a "with plan only" filter hides all sessions without one. Group by machine, project, harness or none; filter by the same fields and state; sort by last change (default), start or progress. Search covers goals, with a switch for item text.
+- **Details:** current plan with per-item times, notes and struck-through cancelled items; earlier plans collapsed; sub-agents; timeline; copyable, shell-quoted resume command.
+- **Badges:** no plan, plan complete (work continues after the last item), stale (item in progress over 30 min), bulk-ticked (3+ items finished within 5 s).
+- **History:** ended sessions, deleted after `FW_RETENTION_DAYS` (default 30).
+- **Machines:** create, list and revoke keys; shows last use and client version. See below.
+- **Live updates:** WebSocket sends a snapshot, then changes; reconnects with backoff and shows connection status.
+- Agent text is always rendered as plain text.
+
+### Key page and setup commands
+After you create a key, the page shows it once with copyable blocks, filled in from `FW_PUBLIC_URL`:
+
+1. **Client:** link to the release matching the server version, checksum check, then `fleetwork-client configure`.
+2. **Claude Code:**
+   ```
+   claude mcp add --scope user --transport http fleetwork https://fw.domain.tld/mcp \
+       --header "Authorization: Bearer YOUR_TOKEN"
+   ```
+   followed by the plugin install commands.
+3. **Codex:** `codex mcp add` has no option for storing a key, only for naming an ENV variable. The page therefore shows a block to append to `~/.codex/config.toml`:
+   ```toml
+   [mcp_servers.fleetwork]
+   url = "https://fw.domain.tld/mcp"
+   http_headers = { "Authorization" = "Bearer YOUR_TOKEN" }
+   ```
+   followed by the plugin install commands and a note that Codex asks you to approve the hooks.
+
+Only `Bearer` is accepted. It is what the MCP specification uses; `token` is a GitHub/Gitea API habit that nothing here needs. The page notes that pasted commands leave the key in shell history.
+
+### Auth
+**User**
+- `FW_PASSWORD_HASH` (Argon2id, standard PHC format) or `FW_PASSWORD_HASH_FILE`; the app refuses to start without one. `fleetwork hash-password` prints a correctly quoted `.env` line, because Compose would otherwise expand `$`.
+- Hashing uses 64 MiB per attempt, so only one login check runs at a time, and hashes with extreme parameters are refused at startup. This stops login floods from exhausting memory.
+- Random session token in a `__Host-` cookie (HttpOnly, Secure, SameSite=Strict); only its hash is stored. Changing the password hash ends all sessions. Sessions end after 7 idle days or 30 days in total, both configurable.
+- Login rate limits apply before a hashing slot is taken, so one attacker can't hold it; proxy headers trusted only from `FW_TRUSTED_PROXIES`.
+- Origin checks on state-changing requests and the WebSocket. Logout or expiry closes open sockets.
+
+**Agents**
+- One random 256-bit key per machine, shown once (response marked `no-store`), managed on the Machines page. `fleetwork keys list|revoke` covers emergencies.
+- Stored as SHA-256 with a lookup prefix. Argon2 is for guessable passwords; on random keys it would only slow every hook event.
+- The server looks keys up on every request without caching, so revocation is immediate, even from the command line.
+- Machine keys work only on `/mcp` and `/hooks`; UI cookies work only on `/api`. Size and rate limits apply per key.
+- Session IDs must match a strict character set, and paths must be absolute without control characters. The resume command is also shell-quoted, since you paste it into a terminal.
+
+## Stack and practices
+
+Go server binary with an embedded Preact + Zustand frontend, `modernc.org/sqlite`, `modelcontextprotocol/go-sdk` v1.9.1, `coder/websocket` v1.8.17, `golang.org/x/crypto`.
+
+| Area | Follow |
+|---|---|
+| Project layout, Preact build, WebSocket hub, Woodpecker CI | `meshmap-lite` |
+| Cookies, client IP behind proxies, rate limits (`internal/web/auth`, `internal/clientip`, `internal/web/ratelimit`) | `magnetico-web` |
+| API docs: embedded Swagger UI behind login, and tests checking real responses against the OpenAPI file (`internal/web/apidocs`, `internal/oastest`) | `magnetico-web` |
+| Strict CSP, hashed asset names, own CSS with dark/light theme variables instead of PicoCSS | `magnetico-web` |
+| Dockerfile (pinned versions, cross-compiling, fixed non-root user), GoReleaser and release pipeline | `magnetico-web` |
+
+- **Preact stays:** `magnetico-web` renders pages on the server, but live updates with grouping and filtering suit a client-side app better.
+- **No `koanf`:** it earns its place when merging YAML and ENV. For flat ENV-only settings, one typed table is smaller. As in `magnetico-web`, unknown `FW_` variables stop startup, which catches typos.
+- **Licence:** MIT. `magnetico-web` is AGPL, so its patterns are followed without copying code.
+
+```
+cmd/fleetwork/               serve, keys list|revoke, hash-password
+cmd/fleetwork-client/        configure, hook, doctor
+internal/config, domain/     settings; state machine, plan diff, badges
+internal/hookproto/          types shared by client and server
+internal/hookclient/         allowlist, throttling, failure handling
+internal/persistence/sqlite/ migrations and queries
+internal/ingest/             hook events, enforcement replies
+internal/mcpserver/          plan_set, plan_update
+internal/auth/ui, auth/machinekey, clientip/  login and UI sessions; keys; limits
+internal/api/http, api/ws/   REST under /api/v1, live hub
+internal/apidocs, frontend/  OpenAPI, embedded assets
+web/                         Preact app
+plugin/                      hooks and skill for both harnesses
+.claude-plugin/marketplace.json
+docker-compose.example.yml, .env.dist
+.goreleaser.yaml, .woodpecker/  client and plugin archives; CI and release
+```
+
+## Verification
+
+- **Backend and client:** `golangci-lint fmt` and `run`, `go vet`, `go test -race ./...`. Tests must cover:
+  - state changes and timeouts with a fake clock; late, throttled and missing events; a long tool call
+  - plan revision, a second task in one session, badges
+  - registration after a server outage or a missed session start
+  - key A can't touch key B's sessions, even with the same session ID; unknown sessions and sub-agent calls are rejected
+  - login limits, cookie flags, Origin checks, session end after a password change
+  - each enforcement rule, including the cases that must not block and sub-agent calls that must not count
+  - the resume command with a hostile path and session ID
+  - client: no prompt or tool content is ever sent, and it exits 0 when the server is down or slow (using recorded payloads)
+- **Frontend:** typecheck, lint, tests and build in a `node` container.
+- **End to end:** build the image, create two keys, follow the key page's own commands in temporary config directories, then run real Claude and Codex sessions. Check that cards appear and update live, waiting and idle states are right, a stop is blocked only once, resume keeps the plan, revoking a key works at once, and data survives a restart.
+- **Release:** GoReleaser snapshot build without publishing; install the plugin in both harnesses from the resulting zip and from a local Git clone.
+- **UI:** headless-browser screenshots of overview, details, history, machines and login.
