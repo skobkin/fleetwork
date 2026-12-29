@@ -1,6 +1,7 @@
 package sqlite
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"encoding/json"
@@ -31,7 +32,8 @@ const fromSessions = ` FROM sessions s JOIN machines m ON m.id = s.machine_id `
 // WithSession loads one session of a machine, lets fn change it and saves it
 // with the returned changes, all in one write transaction. With create, a
 // missing session is passed to fn empty. fn must not write to the store. When
-// fn fails nothing is saved. The session's ID is returned.
+// fn fails nothing is saved. The session's ID is returned. A context from
+// WithKey also needs that key to still be the machine's.
 func (s *Store) WithSession(
 	ctx context.Context, machineID int64, harness, harnessSessionID string, create bool,
 	fn func(*domain.Session) ([]domain.Change, error),
@@ -39,13 +41,15 @@ func (s *Store) WithSession(
 	var id int64
 	err := s.transaction(ctx, func(tx *sql.Tx) error {
 		var revokedAt int64
-		err := tx.QueryRowContext(ctx, "SELECT revoked_at FROM machines WHERE id = ?", machineID).Scan(&revokedAt)
+		var keyHash []byte
+		err := tx.QueryRowContext(ctx, "SELECT revoked_at, key_hash FROM machines WHERE id = ?", machineID).
+			Scan(&revokedAt, &keyHash)
 		switch {
 		case errors.Is(err, sql.ErrNoRows):
 			return ErrNotFound
 		case err != nil:
 			return err
-		case revokedAt != 0:
+		case revokedAt != 0 || !keyStillCurrent(ctx, keyHash):
 			return ErrMachineRevoked
 		}
 
@@ -86,6 +90,20 @@ func (s *Store) WithSession(
 	}
 
 	return id, nil
+}
+
+type keyContext struct{}
+
+// WithKey records the hash of the key that authenticated a request, so that
+// WithSession refuses to write once that key has been replaced.
+func WithKey(ctx context.Context, hash [32]byte) context.Context {
+	return context.WithValue(ctx, keyContext{}, hash)
+}
+
+func keyStillCurrent(ctx context.Context, stored []byte) bool {
+	hash, ok := ctx.Value(keyContext{}).([32]byte)
+
+	return !ok || bytes.Equal(hash[:], stored)
 }
 
 func checkLimit(ctx context.Context, tx *sql.Tx, machineID int64) error {

@@ -45,7 +45,7 @@ func Require(cfg Config) func(http.Handler) http.Handler {
 
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			id, err := authenticate(r, cfg.Store)
+			id, hash, err := authenticate(r, cfg.Store)
 			switch {
 			case errors.Is(err, sqlite.ErrNotFound):
 				w.Header().Set("WWW-Authenticate", bearer)
@@ -57,36 +57,37 @@ func Require(cfg Config) func(http.Handler) http.Handler {
 				w.Header().Set("Retry-After", "1")
 				cfg.Refuse(w, http.StatusTooManyRequests, "too many requests")
 			default:
-				next.ServeHTTP(w, r.WithContext(cfg.Attach(r.Context(), id)))
+				// The body is still to be read: writes check the key again.
+				next.ServeHTTP(w, r.WithContext(sqlite.WithKey(cfg.Attach(r.Context(), id), hash)))
 			}
 		})
 	}
 }
 
-// authenticate returns the machine of the request's key, and sqlite.ErrNotFound
-// for any key that is not one.
-func authenticate(r *http.Request, store Lookup) (int64, error) {
+// authenticate returns the machine and hash of the request's key, and
+// sqlite.ErrNotFound for any key that is not a machine's.
+func authenticate(r *http.Request, store Lookup) (id int64, hash [32]byte, err error) {
 	headers := r.Header.Values("Authorization")
 	if len(headers) != 1 {
-		return 0, sqlite.ErrNotFound
+		return 0, hash, sqlite.ErrNotFound
 	}
 	scheme, key, found := strings.Cut(headers[0], " ")
 	if !found || !strings.EqualFold(scheme, bearer) {
-		return 0, sqlite.ErrNotFound
+		return 0, hash, sqlite.ErrNotFound
 	}
 	prefix, hash, ok := Split(key)
 	if !ok {
-		return 0, sqlite.ErrNotFound
+		return 0, hash, sqlite.ErrNotFound
 	}
 	m, err := store.MachineByKeyPrefix(r.Context(), prefix)
 	if err != nil {
-		return 0, err
+		return 0, hash, err
 	}
 	if subtle.ConstantTimeCompare(hash[:], m.Hash[:]) != 1 {
-		return 0, sqlite.ErrNotFound
+		return 0, hash, sqlite.ErrNotFound
 	}
 
-	return m.ID, nil
+	return m.ID, hash, nil
 }
 
 // limiters holds one token bucket per machine that has authenticated.

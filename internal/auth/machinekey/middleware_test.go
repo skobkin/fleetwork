@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"fleetwork/internal/domain"
 	"fleetwork/internal/persistence/sqlite"
 )
 
@@ -208,5 +209,43 @@ func TestRequireKeepsKeysOutOfLogs(t *testing.T) {
 	}
 	if strings.Contains(log.String(), key[3:11]) || strings.Contains(log.String(), key[12:]) {
 		t.Errorf("key in the log: %s", log.String())
+	}
+}
+
+func TestRequireBindsWritesToTheKey(t *testing.T) {
+	f := newFixture(t)
+	id, key := f.machine(t, "one")
+	write := func(ctx context.Context) error {
+		_, err := f.store.WithSession(ctx, id, "claude", "s1", true,
+			func(s *domain.Session) ([]domain.Change, error) {
+				s.StartedAt, s.State = f.now, domain.StateIdle
+
+				return nil, nil
+			})
+
+		return err
+	}
+	var before, after error
+	f.handler = Require(Config{
+		Store: f.store, Clock: func() time.Time { return f.now },
+		Attach: func(ctx context.Context, _ int64) context.Context { return ctx },
+		Refuse: func(w http.ResponseWriter, status int, detail string) { http.Error(w, detail, status) },
+
+		PerSecond: 1, Burst: 1,
+	})(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		before = write(r.Context())
+		// The key is replaced while the request is being served.
+		_, prefix, hash, err := Generate()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := f.store.ReplaceKey(context.Background(), id, prefix, hash, f.now); err != nil {
+			t.Fatal(err)
+		}
+		after = write(r.Context())
+	}))
+	f.do("Bearer " + key)
+	if before != nil || !errors.Is(after, sqlite.ErrMachineRevoked) {
+		t.Errorf("before %v, after %v", before, after)
 	}
 }
