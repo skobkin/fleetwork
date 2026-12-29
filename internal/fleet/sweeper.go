@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"maps"
 	"reflect"
+	"runtime/debug"
 	"slices"
 	"strings"
 	"time"
@@ -42,21 +43,28 @@ func (s *Service) Run(ctx context.Context) error {
 	prune := time.NewTicker(pruneEvery)
 	defer prune.Stop()
 
-	logFailure := func(what string, err error) {
-		if err != nil && ctx.Err() == nil {
+	// A panic must not take the server down; the next run tries again. The
+	// panic's value is left out, as it may quote what an agent sent.
+	attempt := func(what string, task func(context.Context) error) {
+		defer func() {
+			if p := recover(); p != nil {
+				slog.ErrorContext(ctx, what+" panicked", "type", fmt.Sprintf("%T", p), "stack", string(debug.Stack()))
+			}
+		}()
+		if err := task(ctx); err != nil && ctx.Err() == nil {
 			slog.ErrorContext(ctx, what, "error", err)
 		}
 	}
-	logFailure("sweep sessions", s.Sweep(ctx))
-	logFailure("prune sessions", s.Prune(ctx))
+	attempt("sweep sessions", s.Sweep)
+	attempt("prune sessions", s.Prune)
 	for {
 		select {
 		case <-ctx.Done():
 			return nil
 		case <-sweep.C:
-			logFailure("sweep sessions", s.Sweep(ctx))
+			attempt("sweep sessions", s.Sweep)
 		case <-prune.C:
-			logFailure("prune sessions", s.Prune(ctx))
+			attempt("prune sessions", s.Prune)
 		}
 	}
 }

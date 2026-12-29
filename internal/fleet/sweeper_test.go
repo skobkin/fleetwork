@@ -177,3 +177,43 @@ func TestRunSweepsAtStartAndStops(t *testing.T) {
 		t.Error("no sweep at start")
 	}
 }
+
+func TestSweepChecksAgainBeforeWriting(t *testing.T) {
+	w := newWorld(t)
+	m := w.machine("one")
+	w.send(m, hookproto.EventUserPromptSubmit)
+	id := w.only().ID
+	w.notes.all()
+	w.clock.Advance(domain.UnconfirmedAfter)
+	// The sweeper reads the clock between reading the sessions and writing:
+	// let an event arrive right there.
+	w.clock.onNow = func() { w.send(m, hookproto.EventUserPromptSubmit) }
+	w.expect("event in between", changed(id))
+	if r := w.only(); r.State != domain.StateWorking {
+		t.Errorf("state %s", r.State)
+	}
+}
+
+func TestRunSurvivesPanic(t *testing.T) {
+	w := newWorld(t)
+	m := w.machine("one")
+	w.send(m, hookproto.EventSessionEnd)
+	w.send(m, hookproto.EventUserPromptSubmit, func(e *hookproto.Event) { e.SessionID = "s2" })
+	w.clock.Advance(31 * 24 * time.Hour)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	w.notes.onSession = func(int64) { panic("sweep") }
+	// Pruning follows the sweep that panics.
+	w.notes.onCall = cancel
+	done := make(chan error)
+	go func() { done <- w.svc.Run(ctx) }()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("Run did not stop")
+	}
+}

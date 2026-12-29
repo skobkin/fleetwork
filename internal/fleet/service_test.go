@@ -18,11 +18,19 @@ import (
 )
 
 type clock struct {
-	mu  sync.Mutex
-	now time.Time
+	mu    sync.Mutex
+	now   time.Time
+	onNow func() // runs once, at the next reading
 }
 
 func (c *clock) Now() time.Time {
+	c.mu.Lock()
+	hook := c.onNow
+	c.onNow = nil
+	c.mu.Unlock()
+	if hook != nil {
+		hook()
+	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 
@@ -36,9 +44,10 @@ func (c *clock) Advance(d time.Duration) {
 }
 
 type recorder struct {
-	mu     sync.Mutex
-	calls  []string
-	onCall func()
+	mu        sync.Mutex
+	calls     []string
+	onCall    func()
+	onSession func(id int64)
 }
 
 func (r *recorder) add(format string, args ...any) {
@@ -50,7 +59,12 @@ func (r *recorder) add(format string, args ...any) {
 	}
 }
 
-func (r *recorder) SessionChanged(id int64)     { r.add("changed %d", id) }
+func (r *recorder) SessionChanged(id int64) {
+	if r.onSession != nil {
+		r.onSession(id)
+	}
+	r.add("changed %d", id)
+}
 func (r *recorder) SessionsRemoved(ids []int64) { r.add("removed %v", ids) }
 func (r *recorder) MachinesChanged()            { r.add("machines") }
 
@@ -429,5 +443,86 @@ func TestMachineUseIsRecordedOncePerMinute(t *testing.T) {
 	w.send(m, hookproto.EventStop, func(e *hookproto.Event) { e.ClientVersion = "1.1.0" })
 	if got := get(); !got.LastUsedAt.Equal(*before.LastUsedAt) {
 		t.Error("written again for the same version")
+	}
+}
+
+func TestUpdatesAreBounded(t *testing.T) {
+	w := newWorld(t)
+	m := w.machine("one")
+	w.send(m, hookproto.EventUserPromptSubmit)
+	if _, err := w.svc.SetPlan(context.Background(), m, me, plan("a")); err != nil {
+		t.Fatal(err)
+	}
+	var in domain.UpdatePlanInput
+	for i := range domain.MaxItems + 1 {
+		status := "done"
+		if i%2 == 0 {
+			status = "pending"
+		}
+		in.Updates = append(in.Updates, domain.ItemUpdate{ID: "p1.1", Status: status})
+	}
+	_, err := w.svc.UpdatePlan(context.Background(), m, me, in)
+	var input domain.InputError
+	if !errors.As(err, &input) {
+		t.Fatalf("error %v", err)
+	}
+	in.Updates = in.Updates[:domain.MaxItems]
+	if _, err := w.svc.UpdatePlan(context.Background(), m, me, in); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// The key is checked before the body is read, so writing checks it again.
+func TestReplacedKeyCannotWrite(t *testing.T) {
+	w := newWorld(t)
+	m := w.machine("one")
+	var old [32]byte
+	copy(old[:], "one")
+	ctx := sqlite.WithKey(context.Background(), old)
+	if _, err := w.svc.HandleEvent(ctx, m, w.event(hookproto.EventUserPromptSubmit)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.store.ReplaceKey(context.Background(), m, "newprefix", [32]byte{9}, w.clock.Now()); err != nil {
+		t.Fatal(err)
+	}
+	w.notes.all()
+	if _, err := w.svc.HandleEvent(ctx, m, w.event(hookproto.EventStop)); !errors.Is(err, fleet.ErrMachineRevoked) {
+		t.Errorf("event: %v", err)
+	}
+	if _, err := w.svc.SetPlan(ctx, m, me, plan("a")); !errors.Is(err, fleet.ErrMachineRevoked) {
+		t.Errorf("plan: %v", err)
+	}
+	if r := w.only(); r.Plan != nil || r.State != domain.StateWorking || len(w.notes.all()) != 0 {
+		t.Error("something changed")
+	}
+}
+
+// What a notification announces must already be readable.
+func TestNotifiesAfterCommit(t *testing.T) {
+	w := newWorld(t)
+	m := w.machine("one")
+	var read []string
+	w.notes.onSession = func(id int64) {
+		d, err := w.store.Session(context.Background(), id)
+		if err != nil {
+			read = append(read, err.Error())
+
+			return
+		}
+		goal := ""
+		if d.Plan != nil {
+			goal = d.Plan.Goal
+		}
+		read = append(read, string(d.State)+" "+goal)
+	}
+	w.send(m, hookproto.EventUserPromptSubmit)
+	if _, err := w.svc.SetPlan(context.Background(), m, me, plan("a")); err != nil {
+		t.Fatal(err)
+	}
+	w.clock.Advance(domain.UnconfirmedAfter)
+	w.sweep()
+	want := []string{"working ", "working ship it", "quiet ship it"}
+	if !slices.Equal(read, want) {
+		t.Errorf("read %q, want %q", read, want)
 	}
 }

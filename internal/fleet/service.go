@@ -44,6 +44,8 @@ const (
 	ErrMachineRevoked  = domain.InputError("this machine's Fleetwork key is revoked")
 )
 
+var errTooManyUpdates = domain.InputError(fmt.Sprintf("at most %d updates fit in one call", domain.MaxItems))
+
 // ErrInvalidEvent marks a hook event that was refused; the wrapping error says why.
 var ErrInvalidEvent = errors.New("invalid event")
 
@@ -119,6 +121,12 @@ func (s *Service) SetPlan(ctx context.Context, machineID int64, id Identity, in 
 // UpdatePlan edits items of the calling session's plan, like SetPlan.
 func (s *Service) UpdatePlan(ctx context.Context, machineID int64, id Identity, in domain.UpdatePlanInput) (string, error) {
 	return s.planCall(ctx, machineID, id, func(sess *domain.Session, now time.Time) (domain.PlanResult, error) {
+		// Every change of status is a row in the timeline, all written in
+		// this one transaction.
+		if len(in.Updates) > domain.MaxItems {
+			return domain.PlanResult{}, errTooManyUpdates
+		}
+
 		return domain.UpdatePlan(sess, in, now)
 	})
 }
