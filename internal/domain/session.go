@@ -207,6 +207,9 @@ func ApplyEvent(s *Session, e hookproto.Event, now time.Time) (hookproto.Reply, 
 	return reply, t.commit(e.Source)
 }
 
+// longAgo is before every client time, but not zero, which means never.
+var longAgo = time.Unix(0, 1).UTC()
+
 // order reports whether an event is older than one of the same agent that has
 // already been applied. Hooks of different agents run as separate processes, so
 // their arrival order says nothing about each other.
@@ -217,12 +220,17 @@ func order(s *Session, e hookproto.Event) (stale bool) {
 	}
 	if s.LastClientAt.Sub(at) > clockJumpTolerance && !s.LastClientAt.IsZero() {
 		// The client's clock jumped back: forget times from the old clock.
-		s.LastClientAt, s.MainClientAt, s.TurnEndClientAt = time.Time{}, time.Time{}, time.Time{}
+		s.LastClientAt, s.TurnEndClientAt = time.Time{}, time.Time{}
+		if !s.MainClientAt.IsZero() {
+			s.MainClientAt = longAgo // it has still been heard: see begin
+		}
+		// Open questions and calls count from now on the new clock, so that a
+		// later call still shows that a question was declined.
 		for i := range s.Waits {
-			s.Waits[i].At = time.Time{}
+			s.Waits[i].At = at
 		}
 		for i := range s.Tools {
-			s.Tools[i].ClientAt = time.Time{}
+			s.Tools[i].ClientAt = at
 		}
 		for i := range s.Subagents {
 			s.Subagents[i].LastClientAt, s.Subagents[i].EndedClientAt = time.Time{}, time.Time{}

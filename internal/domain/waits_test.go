@@ -268,3 +268,18 @@ func TestSubagentQuestionOutlivesItsTimeouts(t *testing.T) {
 		})
 	}
 }
+
+// A declined question is closed by the agent's later calls, also when the
+// client's clock was set back while it was open.
+func TestDeclinedAcrossAClockSetBack(t *testing.T) {
+	r := in(t, StateWorking)
+	r.pre("Bash", "t1")
+	r.ask("Bash")
+	r.skew = -10 * time.Minute
+	r.apply(hookproto.EventPreToolUse, agent("a1"), tool("Read"), use("t2"))
+	r.want(StateWaiting)
+	r.wait(declinedAfter)
+	r.pre("Read", "t3")
+	r.want(StateWorking)
+	r.wantTools("t2", "t3")
+}

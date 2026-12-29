@@ -509,6 +509,24 @@ func TestClientClock(t *testing.T) {
 	r.want(StateWorking)
 }
 
+// A sub-agent may be the first to report after the client's clock was set back.
+// The main agent has been heard before, so its directory stays.
+func TestClockSetBackKeepsTheDirectory(t *testing.T) {
+	r := in(t, StateWorking)
+	r.apply(hookproto.EventSubagentStart, agent("a1"))
+	r.skew = -10 * time.Minute
+	r.apply(hookproto.EventPreToolUse, agent("a1"), tool("Bash"), use("t1"))
+	r.apply(hookproto.EventPreToolUse, tool("Bash"), use("t2"), func(e *hookproto.Event) {
+		e.CWD, e.Project = "/src/y", "y"
+	})
+	if r.s.CWD != "/src/x" || r.s.Project != "x" {
+		t.Errorf("directory %q, project %q", r.s.CWD, r.s.Project)
+	}
+	r.apply(hookproto.EventStop)
+	r.apply(hookproto.EventSubagentStop, agent("a1"))
+	r.want(StateIdle)
+}
+
 func TestSweepQuiet(t *testing.T) {
 	r := in(t, StateWorking)
 	r.wait(15*time.Minute - time.Second)
