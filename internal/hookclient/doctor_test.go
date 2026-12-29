@@ -496,3 +496,23 @@ func TestDoctorWarnsAboutEverySpelling(t *testing.T) {
 		}
 	}
 }
+
+// A file without our server holds no key of ours.
+func TestDoctorIgnoresReadableFilesWithoutTheServer(t *testing.T) {
+	srv := doctorServer(t, "v1.0.0")
+	e := newTestEnv(t, srv.URL)
+	setUp(t, e, srv.URL)
+	files := map[string]string{
+		filepath.Join(e.home, ".claude.json"):          `{"mcpServers":{"other":{"url":"http://x"}}}`,
+		filepath.Join(e.home, ".codex", "config.toml"): "[plugins.\"fleetwork@fleetwork\"]\nenabled = true\n",
+	}
+	for path, content := range files {
+		write(t, path, content)
+		if err := os.Chmod(path, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, out := doctor(e); strings.Contains(out, "can be read by others") {
+		t.Errorf("warned:\n%s", out)
+	}
+}

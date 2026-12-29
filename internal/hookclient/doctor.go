@@ -438,7 +438,6 @@ func checkClaude(r *report, env Env, cfg Config) bool {
 	if !moved {
 		mcpFile = filepath.Join(env.Getenv("HOME"), ".claude.json")
 	}
-	checkPrivate(r, mcpFile)
 	var settings struct {
 		Plugins   map[string]any `json:"enabledPlugins"`
 		NoHooking bool           `json:"disableAllHooks"`
@@ -473,6 +472,9 @@ func checkClaude(r *report, env Env, cfg Config) bool {
 
 		return false
 	}
+	if server {
+		checkPrivate(r, mcpFile)
+	}
 	if enabled {
 		r.ok("Claude Code: the plugin and its hooks are enabled")
 	} else {
@@ -494,7 +496,6 @@ func checkCodex(r *report, env Env, cfg Config) bool {
 	serverURL := cfg.URL
 	dir, _ := configDir(env, "CODEX_HOME", ".codex")
 	file := filepath.Join(dir, "config.toml")
-	checkPrivate(r, file)
 	b, err := os.ReadFile(file) //nolint:gosec // As above.
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		r.fail("Codex: cannot read its configuration: %v", err)
@@ -510,6 +511,9 @@ func checkCodex(r *report, env Env, cfg Config) bool {
 		r.note("Codex: not set up")
 
 		return false
+	}
+	if server {
+		checkPrivate(r, file)
 	}
 	switch {
 	case !c.enabled:
