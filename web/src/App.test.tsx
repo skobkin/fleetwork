@@ -481,12 +481,28 @@ describe('machines', () => {
     await waitFor(() => expect(calls.filter((c) => c === 'GET /api/v1/machines')).toHaveLength(before + 1))
   })
 
+  it('drops a loading error once the list has loaded', async () => {
+    replies['GET /api/v1/machines'] = () => [500, { detail: 'internal error' }]
+    await open('/machines')
+    expect((await screen.findByRole('alert')).textContent).toContain('internal error')
+    replies['GET /api/v1/machines'] = () => [200, machines]
+    await act(() => FakeSocket.last.send({ type: 'snapshot', server_time: new Date().toISOString(), sessions: [] }))
+    await screen.findByRole('heading', { name: 'dev-vm' })
+    expect(screen.queryByRole('alert')).toBeNull()
+  })
+
   it('shows why a machine could not be added', async () => {
     replies['POST /api/v1/machines'] = () => [409, { detail: 'a machine with this name exists' }]
     await open('/machines')
     fireEvent.input(await screen.findByLabelText('Machine name'), { target: { value: 'dev-vm' } })
     fireEvent.click(screen.getByRole('button', { name: 'Add machine' }))
     expect((await screen.findByRole('alert')).textContent).toContain('a machine with this name exists')
+    // Loading the list again says nothing about the failed action.
+    const lists = (): number => calls.filter((c) => c === 'GET /api/v1/machines').length
+    const before = lists()
+    await act(() => FakeSocket.last.send({ type: 'machines_changed' }))
+    await waitFor(() => expect(lists()).toBe(before + 1))
+    expect(screen.getByRole('alert').textContent).toContain('a machine with this name exists')
   })
 })
 

@@ -102,6 +102,8 @@ export function Machines() {
   const [machines, setMachines] = useState<Machine[] | null>(null)
   const [name, setName] = useState('')
   const [error, setError] = useState('')
+  // Apart from the error of an action, which the next loading must not clear.
+  const [loadError, setLoadError] = useState('')
   // The key lives only here, so it is gone once the page is left.
   const [created, setCreated] = useState<CreatedKey | null>(null)
   const [busy, setBusy] = useState(false)
@@ -112,8 +114,9 @@ export function Machines() {
   const load = useCallback(async (): Promise<void> => {
     try {
       setMachines((await api.machines()).machines)
+      setLoadError('')
     } catch (e) {
-      fail(e)
+      setLoadError(e instanceof Error ? e.message : 'Loading failed.')
     }
   }, [])
 
@@ -137,7 +140,10 @@ export function Machines() {
       // and quiet, so that the message above stays and the buttons come back.
       if (e instanceof ApiError && e.status === 0) {
         api.machines().then(
-          (list) => setMachines(list.machines),
+          (list) => {
+            setMachines(list.machines)
+            setLoadError('')
+          },
           () => {}
         )
       }
@@ -171,9 +177,9 @@ export function Machines() {
           Add machine
         </button>
       </form>
-      {error && (
+      {(error || loadError) && (
         <p class="error" role="alert">
-          {error}
+          {error || loadError}
         </p>
       )}
       <p class="visually-hidden" role="status" data-testid="key-announcement">
