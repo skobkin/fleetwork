@@ -6,6 +6,9 @@ const marketplace = `${repository}.git`
 
 const base = (url: string): string => url.replace(/\/+$/, '')
 
+// zsh takes the brackets of an IPv6 address for a file name pattern.
+const argument = (url: string): string => (url.includes('[') ? `'${url}'` : url)
+
 export function releaseURL(version: string): string {
   return version === 'dev' ? `${repository}/releases` : `${repository}/releases/tag/${encodeURIComponent(version)}`
 }
@@ -26,12 +29,12 @@ export function clientCommands(url: string, key: string, system: System): string
     checksum[system],
     'mkdir -p ~/.local/bin',
     'tar -xzf fleetwork-client_*.tar.gz -C ~/.local/bin fleetwork-client',
-    `printf '%s\\n' ${key} | ~/.local/bin/fleetwork-client configure --url ${base(url)} --key -`
+    `printf '%s\\n' ${key} | ~/.local/bin/fleetwork-client configure --url ${argument(base(url))} --key -`
   ].join(' &&\n')
 }
 
 export function claudeMcp(url: string, key: string): string {
-  return `claude mcp add --scope user --transport http fleetwork ${base(url)}/mcp \\\n    --header "Authorization: Bearer ${key}"`
+  return `claude mcp add --scope user --transport http fleetwork ${argument(`${base(url)}/mcp`)} \\\n    --header "Authorization: Bearer ${key}"`
 }
 
 /** Claude refuses to add a server that exists, so a new key replaces it. */

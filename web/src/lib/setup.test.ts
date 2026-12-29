@@ -12,6 +12,11 @@ describe('setup blocks', () => {
     )
   })
 
+  it('quotes an IPv6 address, which zsh would take for a pattern', () => {
+    expect(clientCommands('http://[::1]:8080', 'fw_k', 'macos')).toContain(" --url 'http://[::1]:8080' --key -")
+    expect(claudeMcp('http://[::1]:8080', 'fw_k')).toContain(" fleetwork 'http://[::1]:8080/mcp' ")
+  })
+
   it('has the Codex block of the spec', () => {
     expect(codexToml(`${url}/`, 'YOUR_TOKEN')).toBe(
       [
