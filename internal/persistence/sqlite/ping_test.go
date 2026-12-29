@@ -185,3 +185,21 @@ func TestPingNoticesAFullDisk(t *testing.T) {
 		t.Error("full disk: healthy")
 	}
 }
+
+// A probe that synced on commit would hold the write lock for as long as the
+// disk takes, and delay the hooks.
+func TestPingDoesNotSyncOnCommit(t *testing.T) {
+	s, _ := pingStore(t)
+	db, err := s.openProbe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = db.Close() }()
+	var synchronous int
+	if err := db.QueryRowContext(t.Context(), "PRAGMA synchronous").Scan(&synchronous); err != nil {
+		t.Fatal(err)
+	}
+	if synchronous != 1 { // NORMAL
+		t.Errorf("synchronous = %d", synchronous)
+	}
+}

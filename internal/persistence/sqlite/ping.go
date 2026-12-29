@@ -38,15 +38,25 @@ func (s *Store) Ping(ctx context.Context) error {
 	return err
 }
 
+// openProbe opens a connection for one probe. Its commit is NORMAL, like the
+// server's own writes: it writes to the log, which a full disk refuses, without
+// a sync while it holds the write lock. On a slow disk that sync would delay
+// the hooks. mode=rw never creates a file.
+func (s *Store) openProbe() (*sql.DB, error) {
+	db, err := sql.Open("sqlite", dsnOf(s.path, "mode=rw&_txlock=immediate", pingWait, "synchronous(NORMAL)"))
+	if err != nil {
+		return nil, fmt.Errorf("open database: %w", err)
+	}
+
+	return db, nil
+}
+
 // probe uses a connection of its own, which has no cached pages that could hide
 // damage and does not queue behind the server's writes.
 func (s *Store) probe(ctx context.Context) error {
-	// NORMAL, like the server's own writes: the commit writes to the log, which
-	// a full disk refuses, without a sync while it holds the write lock. On a
-	// slow disk that sync would delay the hooks. mode=rw never creates a file.
-	db, err := sql.Open("sqlite", dsnOf(s.path, "mode=rw&_txlock=immediate", pingWait, "synchronous(NORMAL)"))
+	db, err := s.openProbe()
 	if err != nil {
-		return fmt.Errorf("open database: %w", err)
+		return err
 	}
 	defer func() { _ = db.Close() }()
 
