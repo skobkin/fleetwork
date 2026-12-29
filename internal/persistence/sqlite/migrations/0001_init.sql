@@ -24,6 +24,7 @@ CREATE TABLE sessions (
     state_since        INTEGER NOT NULL,
     started_at         INTEGER NOT NULL,
     last_client_at     INTEGER NOT NULL,
+    main_client_at     INTEGER NOT NULL,
     last_event_at      INTEGER NOT NULL,
     last_change_at     INTEGER NOT NULL,
     ended_at           INTEGER NOT NULL,
@@ -85,6 +86,7 @@ CREATE TABLE subagents (
     last_event_at   INTEGER NOT NULL,
     ended_at        INTEGER NOT NULL,
     ended_client_at INTEGER NOT NULL,
+    last_client_at  INTEGER NOT NULL,
     PRIMARY KEY (session_id, agent_id)
 );
 

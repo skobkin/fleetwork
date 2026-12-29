@@ -81,6 +81,7 @@ type Subagent struct {
 	LastEventAt   time.Time
 	EndedAt       *time.Time
 	EndedClientAt time.Time // client time of its SubagentStop
+	LastClientAt  time.Time // newest client time of its own events
 }
 
 // Session is one agent session on one machine.
@@ -92,10 +93,14 @@ type Session struct {
 
 	CWD, Project, Branch, Model string
 
-	State        State
-	StateSince   time.Time
-	StartedAt    time.Time
+	State      State
+	StateSince time.Time
+	StartedAt  time.Time
+	// LastClientAt is the newest client time of any agent and only detects a
+	// clock that jumped. Events are ordered per agent: by MainClientAt and
+	// Subagent.LastClientAt.
 	LastClientAt time.Time
+	MainClientAt time.Time
 	LastEventAt  time.Time
 	LastChangeAt time.Time
 	EndedAt      *time.Time
@@ -127,7 +132,7 @@ func ApplyEvent(s *Session, e hookproto.Event, now time.Time) (hookproto.Reply, 
 		s.StartedAt, s.State, s.StateSince = now, StateIdle, now
 		s.CWD, s.Project, s.Branch, s.Model = e.CWD, clip(e.Project), clip(e.Branch), clip(e.Model)
 	}
-	stale := order(s, e.At)
+	stale := order(s, e)
 	s.LastEventAt = now
 
 	var reply hookproto.Reply
@@ -158,6 +163,9 @@ func ApplyEvent(s *Session, e hookproto.Event, now time.Time) (hookproto.Reply, 
 	default:
 		reply.Block = t.apply(e)
 	}
+	if !stale {
+		s.noteClientTime(e)
+	}
 	// Tool starts are sent in the background, so a late one still counts.
 	if e.Event == hookproto.EventPreToolUse && !ignored && s.State != StateEnded {
 		s.startTool(e, now)
@@ -175,25 +183,45 @@ func ApplyEvent(s *Session, e hookproto.Event, now time.Time) (hookproto.Reply, 
 	return reply, t.commit(e.Source)
 }
 
-// order records the client time of an event and reports whether the event is
-// older than one already applied.
-func order(s *Session, at time.Time) (stale bool) {
-	switch {
-	case at.IsZero():
+// order reports whether an event is older than one of the same agent that has
+// already been applied. Hooks of different agents run as separate processes, so
+// their arrival order says nothing about each other.
+func order(s *Session, e hookproto.Event) (stale bool) {
+	at := e.At
+	if at.IsZero() {
 		return false
-	case !s.LastClientAt.IsZero() && at.Before(s.LastClientAt):
-		if s.LastClientAt.Sub(at) <= clockJumpTolerance {
-			return true
-		}
+	}
+	if s.LastClientAt.Sub(at) > clockJumpTolerance && !s.LastClientAt.IsZero() {
 		// The client's clock jumped back: forget times from the old clock.
-		s.TurnEndClientAt = time.Time{}
+		s.LastClientAt, s.MainClientAt, s.TurnEndClientAt = time.Time{}, time.Time{}, time.Time{}
 		for i := range s.Subagents {
-			s.Subagents[i].EndedClientAt = time.Time{}
+			s.Subagents[i].LastClientAt, s.Subagents[i].EndedClientAt = time.Time{}, time.Time{}
 		}
 	}
-	s.LastClientAt = at
+	if at.After(s.LastClientAt) {
+		s.LastClientAt = at
+	}
+	// Nothing sent before the session ended reopens it.
+	if s.State == StateEnded && at.Before(s.TurnEndClientAt) {
+		return true
+	}
+	if e.AgentID == "" {
+		return at.Before(s.MainClientAt)
+	}
+	a := s.subagent(e.AgentID)
 
-	return false
+	return a != nil && (at.Before(a.LastClientAt) || a.EndedAt != nil && at.Before(a.EndedClientAt))
+}
+
+// noteClientTime remembers how far an agent's events have been applied.
+func (s *Session) noteClientTime(e hookproto.Event) {
+	if e.AgentID == "" {
+		if !e.At.IsZero() {
+			s.MainClientAt = e.At
+		}
+	} else if a := s.subagent(e.AgentID); a != nil && !e.At.IsZero() {
+		a.LastClientAt = e.At
+	}
 }
 
 // transition collects the changes of one operation and reports the state
@@ -331,6 +359,10 @@ func (t *transition) applyStale(e hookproto.Event) {
 	case e.AgentID == "" || t.s.State == StateEnded:
 	case e.Event == hookproto.EventSubagentStop:
 		t.endSubagent(e.AgentID, e.At)
+		if t.s.State == StateWaiting && t.s.WaitingAgent == e.AgentID {
+			t.s.State = StateWorking
+		}
+		t.settle()
 	default:
 		t.touchSubagent(e, false)
 	}
