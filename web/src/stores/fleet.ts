@@ -12,11 +12,13 @@ interface Fleet {
   status: ConnectionStatus
   loaded: boolean
   machinesVersion: number
+  /** How many snapshots have arrived: one for each connection. */
+  snapshots: number
   apply: (message: WSMessage, receivedAt?: number) => void
   reset: () => void
 }
 
-const empty = { sessions: {}, offset: 0, status: 'connecting' as ConnectionStatus, loaded: false, machinesVersion: 0 }
+const empty = { sessions: {}, offset: 0, status: 'connecting' as ConnectionStatus, loaded: false, machinesVersion: 0, snapshots: 0 }
 
 const without = (sessions: Record<number, Summary>, id: number): Record<number, Summary> => {
   const rest = { ...sessions }
@@ -39,6 +41,7 @@ export const useFleet = create<Fleet>()((set) => ({
         case 'snapshot':
           return {
             loaded: true,
+            snapshots: state.snapshots + 1,
             offset: Date.parse(message.server_time) - receivedAt,
             sessions: Object.fromEntries(message.sessions.filter((s) => s.state !== 'ended').map((s) => [s.id, s]))
           }

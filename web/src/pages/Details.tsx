@@ -33,7 +33,10 @@ function useDetail(id: number): Loaded & { retry: () => void } {
   const live = useFleet((s) => s.sessions[id])
   const [result, setResult] = useState<Loaded>({ detail: null, error: '', gone: false })
   const loader = useRef({ now: (): void => {}, soon: (): void => {} })
-  const seen = useRef<Summary | undefined>(live)
+  // A session that has ended is in no snapshot, but may have changed while the
+  // connection was down.
+  const snapshots = useFleet((s) => s.snapshots)
+  const seen = useRef({ live, snapshots })
 
   useEffect(() => {
     let busy = false
@@ -85,11 +88,11 @@ function useDetail(id: number): Loaded & { retry: () => void } {
   }, [id])
 
   useEffect(() => {
-    if (seen.current !== live) {
-      seen.current = live
+    if (seen.current.live !== live || seen.current.snapshots !== snapshots) {
+      seen.current = { live, snapshots }
       loader.current.soon()
     }
-  }, [live])
+  }, [live, snapshots])
 
   return { ...result, retry: () => loader.current.now() }
 }

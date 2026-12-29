@@ -29,6 +29,43 @@ describe('api', () => {
     await expect(api.revokeKey(2)).resolves.toBeUndefined()
   })
 
+  /** A server that sends nothing more, at the start or in the middle. */
+  function hang(where: 'headers' | 'body', status = 200): void {
+    vi.useFakeTimers()
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((_: string, init: RequestInit) => {
+        const aborted = (fail: (e: unknown) => void): void =>
+          init.signal!.addEventListener('abort', () => fail(new DOMException('aborted', 'AbortError')))
+        if (where === 'headers') {
+          return new Promise<Response>((_, reject) => aborted(reject))
+        }
+
+        return Promise.resolve(new Response(new ReadableStream({ start: (c) => aborted((e) => c.error(e)) }), { status }))
+      })
+    )
+  }
+
+  it.each(['headers', 'body'] as const)('gives up after 20 s without the %s', async (where) => {
+    hang(where)
+    let outcome: unknown = 'pending'
+    void api.session(7).catch((e: unknown) => (outcome = e))
+    await vi.advanceTimersByTimeAsync(19_999)
+    expect(outcome).toBe('pending')
+    await vi.advanceTimersByTimeAsync(1)
+    expect(outcome).toMatchObject({ status: 0, message: 'The server did not answer in time.' })
+  })
+
+  it.each([
+    ['create', () => api.createMachine('x')],
+    ['replace', () => api.replaceKey(2)]
+  ])('warns that a timed-out request to %s a key may have worked', async (_, request) => {
+    hang('headers')
+    const outcome = request().catch((e: unknown) => (e as Error).message)
+    await vi.advanceTimersByTimeAsync(20_000)
+    expect(await outcome).toContain('The key may still have been created')
+  })
+
   it('says when the server cannot be reached', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => Promise.reject(new TypeError('failed'))))
     await expect(api.me()).rejects.toMatchObject({ status: 0, message: 'Cannot reach the server.' })
