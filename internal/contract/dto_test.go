@@ -142,6 +142,7 @@ func fixtures() map[string]struct {
 		"ws_session":         {"WSMessage", SessionMessage(now, summary(domain.StateEnded))},
 		"ws_session_removed": {"WSMessage", SessionRemoved(7)},
 		"ws_machines":        {"WSMessage", MachinesChanged()},
+		"ws_ping":            {"WSMessage", Ping(now)},
 		"me":                 {"Me", Me{Version: "v1.0.0", PublicURL: "https://fw.example.com", RetentionDays: 30}},
 		"sessions":           {"SessionList", SessionList{Sessions: []Summary{summary(domain.StateEnded)}, NextBefore: &next}},
 		"machines":           {"MachineList", MachineList{Machines: []Machine{vm, FromMachine(machines()[1], "v1.0.0")}}},

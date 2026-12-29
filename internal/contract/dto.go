@@ -19,6 +19,7 @@ const (
 	TypeSession         = "session"
 	TypeSessionRemoved  = "session_removed"
 	TypeMachinesChanged = "machines_changed"
+	TypePing            = "ping"
 )
 
 // MachineRef names the machine of a session.
@@ -203,6 +204,9 @@ func SessionRemoved(id int64) WSMessage { return WSMessage{Type: TypeSessionRemo
 
 // MachinesChanged tells the browser to fetch the machines again.
 func MachinesChanged() WSMessage { return WSMessage{Type: TypeMachinesChanged} }
+
+// Ping shows a quiet connection to be alive; browsers can't see protocol pings.
+func Ping(now time.Time) WSMessage { return WSMessage{Type: TypePing, ServerTime: now.UTC()} }
 
 // FromSession summarises a session as of now.
 func FromSession(rec domain.SessionRecord, now time.Time) Summary {
