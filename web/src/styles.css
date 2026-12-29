@@ -1,0 +1,821 @@
+/*
+ * A board of session strips. The interface itself is neutral; colour belongs to
+ * session states, and every state also has its own shape, word and fill.
+ */
+:root {
+  color-scheme: dark;
+
+  --bg: #13171d;
+  --panel: #1b212a;
+  --raised: #242c37;
+  --line: #313b49;
+  --line-strong: #6b7a8f;
+  --text: #e7ebf1;
+  --soft: #a9b4c4;
+  --accent: #8fb6f5;
+  --waiting: #f2b451;
+  --on-waiting: #2b1c02;
+  --working: #63cfa4;
+  --nosignal: #f08b80;
+  --idle: #94add3;
+  --quiet: #ab9ccb;
+  --ended: #8b96a7;
+}
+
+:root[data-theme='light'] {
+  color-scheme: light;
+
+  --bg: #eef0f4;
+  --panel: #fff;
+  --raised: #e6e9ef;
+  --line: #d3d8e1;
+  --line-strong: #707d91;
+  --text: #18202c;
+  --soft: #4c596c;
+  --accent: #1f57a8;
+  --waiting: #f2b451;
+  --on-waiting: #2b1c02;
+  --working: #0b7250;
+  --nosignal: #ad332a;
+  --idle: #3f5f91;
+  --quiet: #655191;
+  --ended: #5b6575;
+}
+
+@media (prefers-color-scheme: light) {
+  :root[data-theme='auto'] {
+    color-scheme: light;
+
+    --bg: #eef0f4;
+    --panel: #fff;
+    --raised: #e6e9ef;
+    --line: #d3d8e1;
+    --line-strong: #707d91;
+    --text: #18202c;
+    --soft: #4c596c;
+    --accent: #1f57a8;
+    --working: #0b7250;
+    --nosignal: #ad332a;
+    --idle: #3f5f91;
+    --quiet: #655191;
+    --ended: #5b6575;
+  }
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--text);
+  font: 0.875rem/1.45 system-ui, sans-serif;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+
+h1,
+h2,
+h3,
+p,
+dl,
+dd,
+ul,
+ol,
+pre {
+  margin: 0;
+}
+
+h1 {
+  font-size: 1.375rem;
+  line-height: 1.25;
+  letter-spacing: -0.015em;
+}
+
+h2 {
+  margin: 1.5rem 0 0.5rem;
+  font-size: 1rem;
+}
+
+h3 {
+  font-size: 0.9375rem;
+  line-height: 1.35;
+}
+
+a {
+  color: var(--accent);
+}
+
+code,
+pre {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 0.8125rem;
+}
+
+:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+button,
+input,
+select {
+  min-height: 2rem;
+  padding: 0.25rem 0.625rem;
+  border: 1px solid var(--line-strong);
+  border-radius: 6px;
+  background: var(--panel);
+  color: var(--text);
+  font: inherit;
+}
+
+button {
+  cursor: pointer;
+}
+
+button:hover {
+  background: var(--raised);
+}
+
+button:disabled {
+  cursor: wait;
+  opacity: 0.6;
+}
+
+button.primary {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: var(--bg);
+  font-weight: 600;
+}
+
+button.danger {
+  border-color: var(--nosignal);
+  color: var(--nosignal);
+}
+
+button.link {
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--accent);
+  text-decoration: underline;
+}
+
+input[type='checkbox'] {
+  min-height: 0;
+  width: 1rem;
+  height: 1rem;
+}
+
+label {
+  display: flex;
+  flex-direction: column;
+  gap: 0.125rem;
+  color: var(--soft);
+  font-size: 0.8125rem;
+}
+
+label.check {
+  flex-direction: row;
+  align-items: center;
+  gap: 0.375rem;
+  min-height: 2rem;
+}
+
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.skip {
+  position: absolute;
+  left: -999rem;
+}
+
+.skip:focus {
+  left: 0.5rem;
+  top: 0.5rem;
+  z-index: 1;
+  background: var(--panel);
+}
+
+header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem 1rem;
+  padding: 0.5rem 1rem;
+  border-bottom: 1px solid var(--line);
+}
+
+.brand {
+  font-size: 1rem;
+  letter-spacing: -0.01em;
+}
+
+nav {
+  display: flex;
+  flex: 1;
+  flex-wrap: wrap;
+  gap: 0.25rem;
+}
+
+nav a {
+  padding: 0.25rem 0.625rem;
+  border-radius: 6px;
+  color: var(--soft);
+  text-decoration: none;
+}
+
+nav a:hover,
+nav a[aria-current='page'] {
+  background: var(--raised);
+  color: var(--text);
+}
+
+.connection {
+  color: var(--soft);
+}
+
+.connection::before {
+  content: '';
+  display: inline-block;
+  width: 0.5rem;
+  height: 0.5rem;
+  margin-right: 0.375rem;
+  border: 2px solid var(--working);
+  border-radius: 50%;
+  background: var(--working);
+}
+
+.connection:not([data-status='live'])::before {
+  border-color: var(--nosignal);
+  background: none;
+}
+
+main {
+  max-width: 72rem;
+  margin: 0 auto;
+  padding: 1rem;
+}
+
+main > h1 {
+  margin-bottom: 0.75rem;
+}
+
+.empty {
+  padding: 2rem 0;
+  color: var(--soft);
+}
+
+.hint,
+.filtered,
+.note {
+  color: var(--soft);
+}
+
+.filtered,
+.hint {
+  margin-bottom: 0.5rem;
+}
+
+.error {
+  margin: 0.5rem 0;
+  color: var(--nosignal);
+}
+
+.warning {
+  margin: 0.5rem 0;
+  padding: 0.5rem 0.75rem;
+  border: 1px solid var(--waiting);
+  border-radius: 6px;
+}
+
+.panel {
+  margin: 0.75rem 0;
+  padding: 1rem;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--panel);
+}
+
+/* State colours, taken by whatever carries a data-kind. */
+[data-kind='waiting'] {
+  --state: var(--waiting);
+}
+
+[data-kind='working'] {
+  --state: var(--working);
+}
+
+[data-kind='nosignal'] {
+  --state: var(--nosignal);
+}
+
+[data-kind='idle'] {
+  --state: var(--idle);
+}
+
+[data-kind='quiet'] {
+  --state: var(--quiet);
+}
+
+[data-kind='ended'] {
+  --state: var(--ended);
+}
+
+/* The tally: the state of the whole fleet, read first. */
+.tally {
+  display: grid;
+  grid-template-columns: repeat(5, 1fr);
+  gap: 1px;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--line);
+}
+
+.tally button {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  padding: 0.5rem 0.75rem;
+  border: 0;
+  border-bottom: 3px solid var(--state);
+  border-radius: 0;
+  text-align: left;
+}
+
+.tally button[aria-pressed='true'] {
+  background: var(--raised);
+  box-shadow: inset 0 0 0 2px var(--state);
+}
+
+.tally button[data-empty='true'] {
+  border-bottom-color: transparent;
+  color: var(--soft);
+}
+
+.tally b {
+  font-size: 1.75rem;
+  line-height: 1.1;
+}
+
+.tally span {
+  display: flex;
+  align-items: center;
+  gap: 0.25rem;
+  font-size: 0.8125rem;
+}
+
+.tally .icon {
+  color: var(--state);
+}
+
+.tally [data-kind='waiting']:not([data-empty='true']) {
+  background: var(--waiting);
+  color: var(--on-waiting);
+}
+
+.tally [data-kind='waiting']:not([data-empty='true']) .icon {
+  color: inherit;
+}
+
+.tally [data-kind='waiting'][aria-pressed='true']:not([data-empty='true']) {
+  box-shadow: inset 0 0 0 3px var(--on-waiting);
+}
+
+.controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 0.5rem 0.75rem;
+  margin: 0.75rem 0;
+}
+
+.controls .search {
+  flex: 1 1 12rem;
+}
+
+/* A session strip: state at the left edge, then the work, then progress. */
+.strip {
+  position: relative;
+  display: grid;
+  grid-template-columns: 10rem minmax(0, 1fr) 13rem;
+  margin-bottom: 0.375rem;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--panel);
+}
+
+.strip:hover {
+  border-color: var(--line-strong);
+}
+
+.strip[data-kind='waiting'] {
+  border-color: var(--waiting);
+}
+
+.strip[data-kind='nosignal'] {
+  border: 1px dashed var(--nosignal);
+  background: transparent;
+}
+
+.strip[data-kind='ended'],
+.strip[data-kind='quiet'] {
+  background: transparent;
+}
+
+.strip[data-kind='nosignal'] h3 a {
+  color: var(--soft);
+}
+
+.strip > .state {
+  display: flex;
+  flex-direction: column;
+  padding: 0.625rem 0.75rem;
+  border-radius: 7px 0 0 7px;
+  border-right: 1px solid var(--line);
+}
+
+.state strong {
+  display: flex;
+  align-items: center;
+  gap: 0.375rem;
+  color: var(--state);
+}
+
+.state span {
+  color: var(--soft);
+  font-size: 0.8125rem;
+}
+
+.icon {
+  flex: none;
+}
+
+/* Fill tells the states apart: solid for waiting, hatched for no signal. */
+.strip > .state[data-kind='waiting'],
+.details > .state[data-kind='waiting'] {
+  background: var(--waiting);
+}
+
+.state[data-kind='waiting'] strong,
+.state[data-kind='waiting'] span {
+  color: var(--on-waiting);
+}
+
+.strip > .state[data-kind='nosignal'],
+.details > .state[data-kind='nosignal'] {
+  background: repeating-linear-gradient(
+    135deg,
+    transparent 0 6px,
+    color-mix(in srgb, var(--nosignal) 18%, transparent) 6px 10px
+  );
+}
+
+.state[data-kind='nosignal'] span {
+  color: var(--text);
+}
+
+.strip > .state[data-kind='working'] {
+  background: color-mix(in srgb, var(--working) 12%, transparent);
+}
+
+.what {
+  padding: 0.625rem 0.75rem;
+}
+
+h3 a {
+  color: var(--text);
+  text-decoration: none;
+}
+
+h3 a:hover {
+  text-decoration: underline;
+}
+
+/* The whole strip opens the session. */
+.strip h3 a::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+}
+
+.current::before {
+  content: '';
+  display: inline-block;
+  width: 0;
+  height: 0;
+  margin-right: 0.375rem;
+  border-block: 0.3em solid transparent;
+  border-left: 0.5em solid var(--soft);
+}
+
+.subagents {
+  color: var(--soft);
+}
+
+.meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.125rem 0.875rem;
+  color: var(--soft);
+  font-size: 0.8125rem;
+}
+
+.meta .where {
+  color: var(--text);
+}
+
+.far {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 0.25rem;
+  padding: 0.625rem 0.75rem;
+  text-align: right;
+}
+
+.changed {
+  margin-top: auto;
+  color: var(--soft);
+  font-size: 0.8125rem;
+}
+
+.progress {
+  width: 100%;
+  font-size: 0.8125rem;
+}
+
+.meter {
+  display: flex;
+  gap: 2px;
+  height: 0.625rem;
+  margin-bottom: 0.25rem;
+}
+
+.meter.dense {
+  gap: 0;
+}
+
+.meter i {
+  flex: 1;
+  border-radius: 1px;
+}
+
+.meter .done {
+  background: var(--working);
+}
+
+.meter .in-progress {
+  background: repeating-linear-gradient(135deg, var(--text) 0 2px, transparent 2px 4px);
+  box-shadow: inset 0 0 0 1px var(--text);
+}
+
+.meter .blocked {
+  border-block: 3px solid var(--nosignal);
+}
+
+.meter .pending {
+  box-shadow: inset 0 0 0 1px var(--line-strong);
+}
+
+.strip .badge,
+.strip .changed {
+  position: relative;
+}
+
+.badges {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 0.25rem;
+}
+
+.badge {
+  padding: 0 0.375rem;
+  border: 1px solid var(--line-strong);
+  border-radius: 4px;
+  font-size: 0.75rem;
+}
+
+.badge[data-badge='stale'],
+.badge[data-badge='bulk_ticked'] {
+  border-color: var(--waiting);
+}
+
+.minor {
+  margin-top: 1.5rem;
+}
+
+summary {
+  padding: 0.25rem 0;
+  cursor: pointer;
+}
+
+.minor summary {
+  margin-bottom: 0.375rem;
+  color: var(--soft);
+}
+
+.details > .state {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 0 0.625rem;
+  margin-bottom: 0.5rem;
+  padding: 0.25rem 0.625rem;
+  border: 1px solid var(--state);
+  border-radius: 6px;
+}
+
+.details .progress {
+  max-width: 24rem;
+  margin-top: 0.75rem;
+}
+
+.details .badges {
+  justify-content: flex-start;
+  margin-top: 0.5rem;
+}
+
+.facts {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 0.125rem 1rem;
+  margin: 0.75rem 0;
+}
+
+.facts dt {
+  color: var(--soft);
+}
+
+.path {
+  font-family: ui-monospace, Menlo, Consolas, monospace;
+}
+
+.items,
+.plain {
+  padding: 0;
+  list-style: none;
+}
+
+.items li {
+  display: grid;
+  grid-template-columns: 6.5rem minmax(0, 1fr) max-content;
+  gap: 0 0.75rem;
+  padding: 0.375rem 0;
+  border-bottom: 1px solid var(--line);
+}
+
+.item-status,
+.item-time {
+  color: var(--soft);
+  font-size: 0.8125rem;
+}
+
+li[data-status='in_progress'] .item-status {
+  color: var(--working);
+  font-weight: 700;
+}
+
+li[data-status='blocked'] .item-status {
+  color: var(--nosignal);
+  font-weight: 700;
+}
+
+li[data-status='cancelled'] {
+  color: var(--soft);
+}
+
+.plain > li:not(.panel) {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 0.75rem;
+  padding: 0.25rem 0;
+}
+
+.timeline time {
+  flex: 0 0 8rem;
+  color: var(--soft);
+}
+
+.copy {
+  margin: 0.5rem 0;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--bg);
+}
+
+.copy-bar {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.25rem 0.25rem 0.25rem 0.75rem;
+  border-bottom: 1px solid var(--line);
+  color: var(--soft);
+  font-size: 0.8125rem;
+}
+
+.copy-bar span:first-child {
+  flex: 1;
+}
+
+pre {
+  padding: 0.625rem 0.75rem;
+  overflow-x: auto;
+  overflow-wrap: normal;
+}
+
+.setup h3 {
+  margin: 1.25rem 0 0.25rem;
+}
+
+.add,
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 0.5rem;
+}
+
+.add label {
+  flex: 0 1 20rem;
+}
+
+.machine .meta {
+  margin: 0.25rem 0 0.75rem;
+}
+
+.actions p {
+  flex-basis: 100%;
+}
+
+.login {
+  max-width: 22rem;
+  padding-top: 15vh;
+}
+
+.login form {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+}
+
+@media (width <= 44rem) {
+  main {
+    padding: 0.75rem;
+  }
+
+  .tally {
+    display: flex;
+    flex-wrap: wrap;
+  }
+
+  .tally button {
+    flex: 1 1 6rem;
+  }
+
+  .controls > label:not(.check, .search) {
+    flex: 1 1 8rem;
+  }
+
+  .strip {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .strip > .state {
+    flex-flow: row wrap;
+    gap: 0 0.625rem;
+    padding-block: 0.375rem;
+    border-right: 0;
+    border-bottom: 1px solid var(--line);
+    border-radius: 7px 7px 0 0;
+  }
+
+  .far {
+    align-items: flex-start;
+    padding-top: 0;
+    text-align: left;
+  }
+
+  .badges {
+    justify-content: flex-start;
+  }
+
+  .items li {
+    grid-template-columns: minmax(0, 1fr) max-content;
+  }
+
+  .items li > div {
+    order: 3;
+    grid-column: 1 / -1;
+  }
+}

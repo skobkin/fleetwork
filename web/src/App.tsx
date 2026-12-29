@@ -1,0 +1,142 @@
+import { useEffect, useState } from 'preact/hooks'
+
+import { Link } from './components/Link'
+import { usePath } from './lib/router'
+import { Details } from './pages/Details'
+import { History } from './pages/History'
+import { Login } from './pages/Login'
+import { Machines } from './pages/Machines'
+import { Overview } from './pages/Overview'
+import { connectLive, useFleet } from './stores/fleet'
+import { usePrefs, type Theme } from './stores/prefs'
+import { useAuth } from './stores/session'
+
+function Page({ path }: { path: string }) {
+  const session = /^\/sessions\/(\d+)$/.exec(path)
+  if (session) {
+    return <Details key={session[1]} id={Number(session[1])} />
+  }
+  switch (path) {
+    case '/':
+      return <Overview />
+    case '/history':
+      return <History />
+    case '/machines':
+      return <Machines />
+    default:
+      return (
+        <p class="empty">
+          There is no such page. <Link href="/">Go to the overview</Link>.
+        </p>
+      )
+  }
+}
+
+const connectionWords = { live: 'Live', connecting: 'Connecting', offline: 'Offline' }
+
+function Shell() {
+  const path = usePath()
+  const status = useFleet((s) => s.status)
+  const loaded = useFleet((s) => s.loaded)
+  const waiting = useFleet((s) => Object.values(s.sessions).filter((x) => x.state === 'waiting').length)
+  const signOut = useAuth((s) => s.signOut)
+  const { theme, set } = usePrefs()
+  const [signOutFailed, setSignOutFailed] = useState(false)
+
+  useEffect(() => {
+    const disconnect = connectLive()
+
+    return () => {
+      disconnect()
+      useFleet.getState().reset()
+    }
+  }, [])
+  useEffect(() => {
+    document.title = waiting > 0 ? `(${waiting}) Fleetwork` : 'Fleetwork'
+  }, [waiting])
+
+  const tab = (href: string, label: string) => (
+    <Link href={href} current={path === href}>
+      {label}
+    </Link>
+  )
+
+  return (
+    <>
+      <a class="skip" href="#content">
+        Skip to content
+      </a>
+      <header>
+        <strong class="brand">Fleetwork</strong>
+        <nav>
+          {tab('/', 'Overview')}
+          {tab('/history', 'History')}
+          {tab('/machines', 'Machines')}
+          <a href="/api/">API</a>
+        </nav>
+        <span class="connection" data-status={status} role="status">
+          {connectionWords[status]}
+        </span>
+        <label>
+          <span class="visually-hidden">Theme</span>
+          <select value={theme} onChange={(e) => set({ theme: e.currentTarget.value as Theme })}>
+            <option value="auto">System theme</option>
+            <option value="dark">Dark</option>
+            <option value="light">Light</option>
+          </select>
+        </label>
+        <button
+          type="button"
+          onClick={() => {
+            setSignOutFailed(false)
+            signOut().catch(() => setSignOutFailed(true))
+          }}
+        >
+          Sign out
+        </button>
+      </header>
+      <main id="content">
+        {signOutFailed && (
+          <p class="error" role="alert">
+            Signing out failed. You are still signed in.
+          </p>
+        )}
+        {loaded && status !== 'live' && (
+          <p class="warning">Connection lost. This is the last known state while reconnecting.</p>
+        )}
+        <Page path={path} />
+      </main>
+    </>
+  )
+}
+
+export function App() {
+  const status = useAuth((s) => s.status)
+  const check = useAuth((s) => s.check)
+
+  useEffect(() => void check(), [check])
+
+  switch (status) {
+    case 'unknown':
+      return null
+    case 'unreachable':
+      return (
+        <main class="login">
+          <p>Cannot reach the server.</p>
+          <button
+            type="button"
+            onClick={() => {
+              useAuth.setState({ status: 'unknown' })
+              void check()
+            }}
+          >
+            Try again
+          </button>
+        </main>
+      )
+    case 'out':
+      return <Login />
+    case 'in':
+      return <Shell />
+  }
+}

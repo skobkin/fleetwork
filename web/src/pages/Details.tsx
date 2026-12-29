@@ -1,0 +1,252 @@
+import { useEffect, useRef, useState } from 'preact/hooks'
+
+import { api, ApiError } from '../api/client'
+import type { Detail, Item, ItemStatus, Plan, Subagent, Summary } from '../api/types'
+import { Badges } from '../components/Badges'
+import { CopyBlock } from '../components/CopyBlock'
+import { Meter } from '../components/Meter'
+import { StateTag } from '../components/StateTag'
+import { harnessNames } from '../lib/group'
+import { resumeCommand } from '../lib/shell'
+import { describeStatus } from '../lib/status'
+import { ago, duration, stamp } from '../lib/time'
+import { describeEvent } from '../lib/timeline'
+import { useNow } from '../lib/useNow'
+import { useFleet } from '../stores/fleet'
+
+// A busy agent reports several times a second.
+const refetchAfter = 1000
+
+/** Loads the session, and again after the live data about it changes. */
+function useDetail(id: number): { detail: Detail | null; error: string } {
+  const live = useFleet((s) => s.sessions[id])
+  const [result, setResult] = useState<{ detail: Detail | null; error: string }>({ detail: null, error: '' })
+  const [version, setVersion] = useState(0)
+  const timer = useRef<ReturnType<typeof setTimeout>>(undefined)
+  const seen = useRef<Summary | undefined>(live)
+  const latest = useRef(0)
+
+  useEffect(() => {
+    if (seen.current === live) {
+      return
+    }
+    seen.current = live
+    timer.current ??= setTimeout(() => {
+      timer.current = undefined
+      setVersion((v) => v + 1)
+    }, refetchAfter)
+  }, [live])
+  useEffect(() => () => clearTimeout(timer.current), [])
+
+  useEffect(() => {
+    const request = ++latest.current
+    api.session(id).then(
+      (detail) => {
+        if (request === latest.current) {
+          setResult({ detail, error: '' })
+        }
+      },
+      (e: unknown) => {
+        if (request !== latest.current) {
+          return
+        }
+        const gone = e instanceof ApiError && e.status === 404
+        setResult((old) =>
+          gone
+            ? { detail: null, error: 'This session no longer exists. The retention limit may have removed it.' }
+            : { detail: old.detail, error: e instanceof Error ? e.message : 'Loading failed.' }
+        )
+      }
+    )
+  }, [id, version])
+
+  return result
+}
+
+const statusWords: Record<ItemStatus, string> = {
+  pending: 'To do',
+  in_progress: 'In progress',
+  blocked: 'Blocked',
+  done: 'Done',
+  cancelled: 'Cancelled'
+}
+
+function itemTime(item: Item, now: number): string {
+  if (item.started_at && item.finished_at) {
+    return `took ${duration(Date.parse(item.finished_at) - Date.parse(item.started_at))}`
+  }
+  if (item.finished_at) {
+    return ago(item.finished_at, now)
+  }
+  if (item.status === 'in_progress' && item.started_at) {
+    return `started ${ago(item.started_at, now)}`
+  }
+
+  return item.status === 'pending' ? '' : `changed ${ago(item.changed_at, now)}`
+}
+
+function Items({ plan, now }: { plan: Plan; now: number }) {
+  return (
+    <ol class="items">
+      {plan.items.map((item) => (
+        <li key={item.id} data-status={item.status}>
+          <span class="item-status">{statusWords[item.status]}</span>
+          <div>
+            {item.status === 'cancelled' ? (
+              <s>
+                <bdi>{item.text}</bdi>
+              </s>
+            ) : (
+              <bdi>{item.text}</bdi>
+            )}
+            {item.note && (
+              <p class="note">
+                <bdi>{item.note}</bdi>
+              </p>
+            )}
+          </div>
+          <span class="item-time" title={stamp(item.changed_at)}>
+            {itemTime(item, now)}
+          </span>
+        </li>
+      ))}
+    </ol>
+  )
+}
+
+function Subagents({ agents, now }: { agents: Subagent[]; now: number }) {
+  return (
+    <ul class="plain">
+      {agents.map((a) => (
+        <li key={a.id}>
+          <bdi>{a.type || 'unnamed'}</bdi>
+          <span class="item-time">
+            {a.ended_at
+              ? `took ${duration(Date.parse(a.ended_at) - Date.parse(a.started_at))}`
+              : `running for ${duration(now - Date.parse(a.started_at))}`}
+          </span>
+        </li>
+      ))}
+    </ul>
+  )
+}
+
+export function Details({ id }: { id: number }) {
+  const { detail, error } = useDetail(id)
+  const live = useFleet((s) => s.sessions[id])
+  const now = useNow()
+
+  if (!detail) {
+    return <p class="empty">{error || 'Loading the session.'}</p>
+  }
+  // The live data is newer than what was fetched.
+  const s: Summary = live ?? detail
+  const current = detail.plans.find((p) => p.status === 'current')
+  const earlier = detail.plans.filter((p) => p !== current)
+  const command = resumeCommand(s.harness, s.cwd, s.harness_session_id)
+
+  return (
+    <article class="details" data-kind={describeStatus(s, now).kind}>
+      {error && (
+        <p class="error" role="alert">
+          {error}
+        </p>
+      )}
+      <StateTag status={describeStatus(s, now)} />
+      <h1>
+        <bdi>{s.goal ?? s.project}</bdi>
+      </h1>
+      <Meter counts={s.counts} />
+      <p class="badges">
+        <Badges badges={s.badges} />
+      </p>
+      <dl class="facts">
+        <dt>Machine</dt>
+        <dd>
+          <bdi>{s.machine.name}</bdi>
+        </dd>
+        <dt>Agent</dt>
+        <dd>
+          {harnessNames[s.harness]}
+          {s.model && (
+            <>
+              {', '}
+              <bdi>{s.model}</bdi>
+            </>
+          )}
+        </dd>
+        <dt>Project</dt>
+        <dd>
+          <bdi>{s.project}</bdi>
+          {s.branch && (
+            <>
+              {' on '}
+              <bdi>{s.branch}</bdi>
+            </>
+          )}
+        </dd>
+        <dt>Directory</dt>
+        <dd class="path">
+          <bdi>{s.cwd}</bdi>
+        </dd>
+        <dt>Started</dt>
+        <dd title={stamp(s.started_at)}>{ago(s.started_at, now)}</dd>
+        <dt>Tool calls</dt>
+        <dd>{s.tool_calls}</dd>
+      </dl>
+
+      {command === null ? (
+        <p class="warning">No resume command: the directory or session ID has characters that are unsafe to paste.</p>
+      ) : (
+        <CopyBlock label="Resume this session" text={command} />
+      )}
+
+      <h2>Plan</h2>
+      {current ? (
+        <>
+          {current.reason && (
+            <p class="note">
+              Revised: <bdi>{current.reason}</bdi>
+            </p>
+          )}
+          <Items plan={current} now={now} />
+        </>
+      ) : (
+        <p>The agent has not made a plan.</p>
+      )}
+
+      {earlier.length > 0 && (
+        <>
+          <h2>Earlier plans</h2>
+          {earlier.map((plan) => (
+            <details key={plan.id} class="earlier">
+              <summary>
+                <bdi>{plan.goal}</bdi>
+              </summary>
+              <Items plan={plan} now={now} />
+            </details>
+          ))}
+        </>
+      )}
+
+      {detail.subagents.length > 0 && (
+        <>
+          <h2>Sub-agents</h2>
+          <Subagents agents={detail.subagents} now={now} />
+        </>
+      )}
+
+      <h2>Timeline</h2>
+      <ol class="plain timeline">
+        {detail.events.map((event) => (
+          <li key={event.id}>
+            <time dateTime={event.at} title={stamp(event.at)}>
+              {ago(event.at, now)}
+            </time>
+            <bdi>{describeEvent(event)}</bdi>
+          </li>
+        ))}
+      </ol>
+    </article>
+  )
+}
