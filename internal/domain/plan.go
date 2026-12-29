@@ -338,7 +338,12 @@ func revision(t *transition, old *Plan, in []SetItem, texts []string, statuses [
 		if it.Text != texts[i] {
 			it.Text, it.ChangedAt = texts[i], t.now
 		}
-		if statuses[i] != "" && it.setStatus(statuses[i], t.now) {
+		status := statuses[i]
+		// Listing a cancelled item again brings it back.
+		if status == "" && it.Status == ItemCancelled {
+			status = ItemPending
+		}
+		if status != "" && it.setStatus(status, t.now) {
 			t.add(ChangeItem, map[string]string{"id": it.ID, "status": string(it.Status)})
 		}
 		items = append(append(items, it), after[it.ID]...)
@@ -461,7 +466,7 @@ func finishPlanCall(t *transition, result PlanResult, added []string) PlanResult
 	s := t.s
 	s.LastEventAt, s.LastChangeAt = t.now, t.now
 	// A call proves the agent is alive even if its hook event was lost.
-	if s.State == StateEnded {
+	if s.State == StateEnded || s.State == StateQuiet {
 		s.State = StateWorking
 	}
 	c := s.Plan.Counts()
