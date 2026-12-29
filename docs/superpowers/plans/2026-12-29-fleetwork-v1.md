@@ -232,7 +232,7 @@ type Notifier interface { SessionChanged(id int64); SessionsRemoved(ids []int64)
 
 **Produces:** `ui.New(store, cfg, clock) *Auth` with `Login`, `Logout` handlers, `Require` middleware and `Watch(token) <-chan struct{}` (closed on logout or expiry); `ws.NewHub(…)` implementing `fleet.Notifier`.
 
-- [x] Login tests: 5 failures per client address per 15 min, then 429 with `Retry-After`; 30 per 15 min overall; the limit applies before hashing; one hash at a time, waiting at most 5 s, then 503; a correct login resets the address.
+- [x] Login tests: 5 failures per client address per 15 min, then 429 with `Retry-After`; 300 per 15 min over all unknown devices; a known device cookie has its own 5 and goes first (see the spec); the limit applies before hashing; one hash at a time, waiting at most 5 s, then 503; a correct login resets the address.
 - [x] Session tests: cookie `__Host-fleetwork` with `Secure`, `HttpOnly`, `SameSite=Strict`, `Path=/` (`fleetwork` without `Secure` only for loopback `http`); only the SHA-256 is stored; idle and absolute expiry; a new password hash removes all sessions at startup.
 - [x] Origin tests: state-changing requests and the WebSocket need `Origin` equal to `FW_PUBLIC_URL`; missing or foreign gives 403.
 - [x] REST tests for each endpoint, with `oastest` checking every response against the OpenAPI file; key responses are `no-store`; history pages do not repeat or skip.

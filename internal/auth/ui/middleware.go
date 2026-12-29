@@ -21,8 +21,13 @@ type sessionKey struct{}
 // only allowed on a loopback address, where browsers refuse secure cookies.
 func (a *Auth) secure() bool { return !strings.HasPrefix(a.cfg.PublicURL, "http://") }
 
-func (a *Auth) cookie(value string, maxAge int) *http.Cookie {
-	name := "fleetwork"
+// The cookies, before the prefix a secure one gets.
+const (
+	sessionCookie = "fleetwork"
+	deviceCookie  = "fleetwork-device"
+)
+
+func (a *Auth) cookie(name, value string, maxAge int) *http.Cookie {
 	if a.secure() {
 		name = "__Host-" + name
 	}
@@ -33,18 +38,25 @@ func (a *Auth) cookie(value string, maxAge int) *http.Cookie {
 	}
 }
 
-// token returns the hash of the request's session token, if it has one of the
-// right form.
-func (a *Auth) token(r *http.Request) (hash [32]byte, ok bool) {
-	c, err := r.Cookie(a.cookie("", 0).Name)
+// cookieToken returns the request's token in the named cookie and its hash, if
+// it has one of the right form.
+func (a *Auth) cookieToken(r *http.Request, name string) (token string, hash [32]byte, ok bool) {
+	c, err := r.Cookie(a.cookie(name, "", 0).Name)
 	if err != nil {
-		return hash, false
+		return "", hash, false
 	}
 	if raw, err := base64.RawURLEncoding.Strict().DecodeString(c.Value); err != nil || len(raw) != tokenBytes {
-		return hash, false
+		return "", hash, false
 	}
 
-	return sha256.Sum256([]byte(c.Value)), true
+	return c.Value, sha256.Sum256([]byte(c.Value)), true
+}
+
+// token returns the hash of the request's session token.
+func (a *Auth) token(r *http.Request) ([32]byte, bool) {
+	_, hash, ok := a.cookieToken(r, sessionCookie)
+
+	return hash, ok
 }
 
 // sameOrigin reports whether the request names the interface as its origin.
@@ -97,8 +109,9 @@ func (a *Auth) use(ctx context.Context, hash [32]byte) error {
 	return nil
 }
 
-// WatchRequest is Watch for a request that passed Require. For any other
-// request the channel is closed already.
+// WatchRequest is Watch for the connection of a request that passed Require.
+// Until the request's context ends, the connection counts as use of the
+// session. For any other request the channel is closed already.
 func (a *Auth) WatchRequest(r *http.Request) <-chan struct{} {
 	hash, ok := r.Context().Value(sessionKey{}).([32]byte)
 	if !ok {
@@ -108,7 +121,19 @@ func (a *Auth) WatchRequest(r *http.Request) <-chan struct{} {
 		return done
 	}
 
-	return a.watch(hash)
+	done := a.watch(hash)
+	a.mu.Lock()
+	a.open[hash]++
+	a.mu.Unlock()
+	context.AfterFunc(r.Context(), func() {
+		a.mu.Lock()
+		defer a.mu.Unlock()
+		if a.open[hash]--; a.open[hash] == 0 {
+			delete(a.open, hash)
+		}
+	})
+
+	return done
 }
 
 func internalError(w http.ResponseWriter, action string, err error) {

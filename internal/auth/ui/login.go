@@ -8,6 +8,8 @@ import (
 	"math"
 	"mime"
 	"net/http"
+	"net/netip"
+	"slices"
 	"strconv"
 	"time"
 
@@ -44,6 +46,25 @@ func readPassword(w http.ResponseWriter, r *http.Request) (string, bool) {
 	return body.Password, body.Password != ""
 }
 
+// checkProxy warns, once, about a proxy that is not listed: everybody behind
+// it then shares its address and so one login limit.
+func (a *Auth) checkProxy(r *http.Request) {
+	if r.Header.Get("X-Forwarded-For") == "" {
+		return
+	}
+	peer, err := netip.ParseAddrPort(r.RemoteAddr)
+	if err != nil {
+		return
+	}
+	address := peer.Addr().Unmap().WithZone("")
+	if !slices.ContainsFunc(a.cfg.TrustedProxies, func(p netip.Prefix) bool { return p.Contains(address) }) {
+		a.untrusted.Do(func() {
+			slog.Warn("X-Forwarded-For from an untrusted peer is ignored; list a reverse proxy in FW_TRUSTED_PROXIES",
+				"peer", address)
+		})
+	}
+}
+
 // Login is POST /api/v1/login.
 func (a *Auth) Login() http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -59,8 +80,19 @@ func (a *Auth) Login() http.Handler {
 			return
 		}
 
+		a.checkProxy(r)
 		client := clientip.Resolve(r, a.cfg.TrustedProxies)
-		admitted, wait := a.limits.admit(addressKey(client), a.clock())
+		device, err := a.device(r)
+		if err != nil {
+			internalError(w, "look up the device", err)
+
+			return
+		}
+		from := origin{device: device}
+		if !from.known() {
+			from.address = addressKey(client)
+		}
+		admitted, wait := a.limits.admit(from, a.clock())
 		if admitted == nil {
 			retryAfter(w, wait)
 			httpapi.WriteProblem(w, http.StatusTooManyRequests, "too many failed logins")
@@ -70,16 +102,12 @@ func (a *Auth) Login() http.Handler {
 		a.mu.Lock()
 		after := a.after
 		a.mu.Unlock()
-		select {
-		case a.hashing <- struct{}{}:
-		case <-after(hashWait):
+		if !a.hashing.acquire(from.known(), after(hashWait), r.Context().Done()) {
 			a.limits.forget(admitted)
-			retryAfter(w, hashWait)
-			httpapi.WriteProblem(w, http.StatusServiceUnavailable, "the server is busy, try again")
-
-			return
-		case <-r.Context().Done():
-			a.limits.forget(admitted)
+			if r.Context().Err() == nil {
+				retryAfter(w, hashWait)
+				httpapi.WriteProblem(w, http.StatusServiceUnavailable, "the server is busy, try again")
+			}
 
 			return
 		}
@@ -99,20 +127,27 @@ func (a *Auth) Login() http.Handler {
 				return
 			}
 		}
+		deviceToken, err := a.remember(r.Context(), r, device)
+		if err != nil {
+			internalError(w, "remember the device", err)
+
+			return
+		}
 		token, err := a.create(r.Context())
 		if err != nil {
 			internalError(w, "create a UI session", err)
 
 			return
 		}
-		http.SetCookie(w, a.cookie(token, int(a.cfg.MaxAge/time.Second)))
+		http.SetCookie(w, a.cookie(sessionCookie, token, int(a.cfg.MaxAge/time.Second)))
+		http.SetCookie(w, a.cookie(deviceCookie, deviceToken, int(deviceAge/time.Second)))
 		w.WriteHeader(http.StatusNoContent)
 	})
 }
 
 // check verifies the password and frees the hashing slot the caller took.
 func (a *Auth) check(password string) bool {
-	defer func() { <-a.hashing }()
+	defer a.hashing.release()
 
 	return a.verify(password)
 }
@@ -131,7 +166,7 @@ func (a *Auth) Logout() http.Handler {
 
 			return
 		}
-		http.SetCookie(w, a.cookie("", -1))
+		http.SetCookie(w, a.cookie(sessionCookie, "", -1))
 		w.WriteHeader(http.StatusNoContent)
 	})
 }

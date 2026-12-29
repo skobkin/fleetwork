@@ -35,6 +35,10 @@ type Store interface {
 	DeleteUISession(ctx context.Context, tokenHash [32]byte) error
 	DeleteUISessionsExceptFingerprint(ctx context.Context, fingerprint string) (int64, error)
 	DeleteExpiredUISessions(ctx context.Context, seenBy, createdBy time.Time) (int64, error)
+	UIDevice(ctx context.Context, tokenHash [32]byte) (sqlite.UIDevice, error)
+	SaveUIDevice(ctx context.Context, tokenHash [32]byte, fingerprint string, now time.Time, keep int) error
+	DeleteUIDevicesExceptFingerprint(ctx context.Context, fingerprint string) error
+	DeleteUIDevicesUsedBy(ctx context.Context, usedBy time.Time) error
 }
 
 // Config is what authentication needs from the server's settings.
@@ -48,17 +52,19 @@ type Config struct {
 
 // Auth signs the user in and out and guards the web interface.
 type Auth struct {
-	store  Store
-	cfg    Config
-	clock  func() time.Time
-	verify func(password string) bool
-	limits limiter
-	// hashing holds one slot: a hash uses much memory.
-	hashing chan struct{}
+	store   Store
+	cfg     Config
+	clock   func() time.Time
+	verify  func(password string) bool
+	limits  limiter
+	hashing slot
+	// untrusted warns once that the client addresses are a proxy's.
+	untrusted sync.Once
 
 	mu       sync.Mutex
 	after    func(time.Duration) <-chan time.Time
 	watchers map[[32]byte]chan struct{}
+	open     map[[32]byte]int // connections of a session
 	closed   bool
 }
 
@@ -76,31 +82,47 @@ func New(ctx context.Context, store Store, cfg Config, clock func() time.Time) (
 	if _, err := store.DeleteUISessionsExceptFingerprint(ctx, cfg.PasswordHash.Fingerprint()); err != nil {
 		return nil, fmt.Errorf("remove old UI sessions: %w", err)
 	}
+	if err := store.DeleteUIDevicesExceptFingerprint(ctx, cfg.PasswordHash.Fingerprint()); err != nil {
+		return nil, fmt.Errorf("remove old devices: %w", err)
+	}
 
 	return &Auth{
 		store: store, cfg: cfg, clock: clock, verify: cfg.PasswordHash.Verify,
-		hashing: make(chan struct{}, 1), after: time.After, watchers: map[[32]byte]chan struct{}{},
+		after: time.After, watchers: map[[32]byte]chan struct{}{}, open: map[[32]byte]int{},
 	}, nil
 }
 
-// Cleanup deletes expired sessions and returns how many. Run it now and then;
-// an expired session is refused whether it was deleted or not.
+// Cleanup deletes expired sessions and devices and returns how many sessions.
+// Run it now and then; what has expired is refused whether it was deleted or
+// not.
 func (a *Auth) Cleanup(ctx context.Context) (int64, error) {
 	now := a.clock()
+
+	if err := a.store.DeleteUIDevicesUsedBy(ctx, now.Add(-deviceAge)); err != nil {
+		return 0, err
+	}
 
 	return a.store.DeleteExpiredUISessions(ctx, now.Add(-a.cfg.IdleTimeout), now.Add(-a.cfg.MaxAge))
 }
 
 // create stores a new session and returns its token.
 func (a *Auth) create(ctx context.Context) (string, error) {
+	token, err := newToken()
+	if err != nil {
+		return "", err
+	}
+	err = a.store.CreateUISession(ctx, sha256.Sum256([]byte(token)), a.cfg.PasswordHash.Fingerprint(), a.clock())
+
+	return token, err
+}
+
+func newToken() (string, error) {
 	raw := make([]byte, tokenBytes)
 	if _, err := rand.Read(raw); err != nil {
 		return "", fmt.Errorf("generate token: %w", err)
 	}
-	token := base64.RawURLEncoding.EncodeToString(raw)
-	err := a.store.CreateUISession(ctx, sha256.Sum256([]byte(token)), a.cfg.PasswordHash.Fingerprint(), a.clock())
 
-	return token, err
+	return base64.RawURLEncoding.EncodeToString(raw), nil
 }
 
 // lookup returns the live session of a token hash.
@@ -183,7 +205,15 @@ func (a *Auth) follow(hash [32]byte, done chan struct{}) {
 		case <-after(watchInterval):
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), storeTimeout)
-		_, err := a.lookup(ctx, hash)
+		a.mu.Lock()
+		open := a.open[hash] > 0
+		a.mu.Unlock()
+		var err error
+		if open {
+			err = a.use(ctx, hash)
+		} else {
+			_, err = a.lookup(ctx, hash)
+		}
 		cancel()
 		if err != nil {
 			a.mu.Lock()
