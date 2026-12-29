@@ -9,7 +9,6 @@ import (
 	"io"
 	"log/slog"
 	"net"
-	"net/http"
 	"os"
 	"os/signal"
 	"strings"
@@ -18,11 +17,10 @@ import (
 
 	"golang.org/x/term"
 
-	httpapi "fleetwork/internal/api/http"
+	"fleetwork/internal/app"
 	"fleetwork/internal/auth/ui"
 	"fleetwork/internal/buildinfo"
 	"fleetwork/internal/config"
-	"fleetwork/internal/frontend"
 )
 
 const usage = `usage: fleetwork <command>
@@ -31,8 +29,6 @@ const usage = `usage: fleetwork <command>
   hash-password          print a password hash for FW_PASSWORD_HASH
   keys list              list machines and their keys
   keys revoke <machine>  revoke a machine's key and end its sessions`
-
-const shutdownTimeout = 10 * time.Second
 
 func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
@@ -110,43 +106,25 @@ func serve(ctx context.Context, environ []string, stderr io.Writer) error {
 	}
 	slog.SetDefault(slog.New(handler))
 
+	server, err := app.New(ctx, cfg, time.Now)
+	if err != nil {
+		return err
+	}
 	l, err := (&net.ListenConfig{}).Listen(ctx, "tcp", cfg.ListenAddr)
 	if err != nil {
-		return fmt.Errorf("listen: %w", err)
+		return errors.Join(listenError(err), server.Close())
 	}
 	slog.Info("listening", "address", l.Addr().String(), "version", buildinfo.Version)
 
-	return serveOn(ctx, l, newHandler())
+	return server.Serve(ctx, l)
 }
 
-// newHandler routes requests. The application's handlers are not wired up yet,
-// so their routes answer 501.
-func newHandler() http.Handler {
-	return httpapi.NewRouter(httpapi.Deps{Frontend: frontend.Handler()})
-}
-
-// serveOn serves until ctx is cancelled and then shuts down gracefully.
-func serveOn(ctx context.Context, l net.Listener, h http.Handler) error {
-	srv := &http.Server{
-		Handler:           h,
-		ReadHeaderTimeout: 10 * time.Second,
-		ReadTimeout:       30 * time.Second,
-		WriteTimeout:      60 * time.Second,
-		IdleTimeout:       2 * time.Minute,
-	}
-	served := make(chan error, 1)
-	go func() { served <- srv.Serve(l) }()
-	select {
-	case err := <-served:
-		return fmt.Errorf("serve: %w", err)
-	case <-ctx.Done():
-	}
-	slog.Info("shutting down")
-	shutdownCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), shutdownTimeout)
-	defer cancel()
-	if err := srv.Shutdown(shutdownCtx); err != nil {
-		return fmt.Errorf("shutdown: %w", err)
+// listenError names the variable and leaves out the address it holds.
+func listenError(err error) error {
+	var opErr *net.OpError
+	if errors.As(err, &opErr) {
+		err = opErr.Err
 	}
 
-	return nil
+	return fmt.Errorf("FW_LISTEN_ADDR: cannot listen: %w", err)
 }
