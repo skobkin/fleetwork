@@ -122,10 +122,11 @@ describe('TaskPopover', () => {
     expect(document.activeElement).toBe(button())
   })
 
-  it('closes a popup opened by focus when the focus leaves', () => {
+  it('closes a popup opened by focus when the focus leaves', async () => {
     show()
     keyboardFocus(button())
     void act(() => button().blur())
+    await wait(0)
     expect(popup()).toBeNull()
   })
 
@@ -243,6 +244,7 @@ describe('TaskPopover', () => {
     expect(popup()).not.toBeNull()
     expect(document.activeElement).toBe(button())
     void act(() => button().blur())
+    await wait(0)
     expect(popup()).toBeNull()
   })
 
@@ -266,16 +268,18 @@ describe('TaskPopover', () => {
     expect(document.activeElement).toBe(button())
   })
 
-  it('keeps a list that is read by keyboard while another window has the focus', () => {
+  it('keeps a list that is read by keyboard while another window has the focus', async () => {
     show()
     keyboardFocus(button())
     const scroller = popup()!.querySelector<HTMLElement>('.tasks-scroll')!
     void act(() => scroller.focus())
     // The window's loss: the element stays the focused one.
     void act(() => void scroller.dispatchEvent(new FocusEvent('focusout', { bubbles: true })))
+    await wait(0)
     expect(document.activeElement).toBe(scroller)
     expect(popup()).not.toBeNull()
     void act(() => scroller.blur())
+    await wait(0)
     expect(popup()).toBeNull()
   })
 
@@ -390,6 +394,93 @@ describe('TaskPopover', () => {
     enter(b!.parentElement!)
     await wait(500)
     expect([a!.getAttribute('aria-expanded'), b!.getAttribute('aria-expanded')]).toEqual(['true', 'false'])
+  })
+
+  /**
+   * Sorting in a browser without moveBefore: the same component, but its nodes
+   * are taken out and put back, which loses the focus and the scroll position.
+   * Chromium tells of the lost focus, WebKit does not.
+   */
+  const movedInPlace = async (told: boolean, act_: () => void) => {
+    const tree = (
+      <div>
+        <TaskPopover session={one()} now={now} />
+      </div>
+    )
+    const view = render(tree)
+    act_()
+    const node = wrapper()
+    const parent = node.parentElement!
+    const scroller = popup()?.querySelector<HTMLElement>('.tasks-scroll')
+    if (told) {
+      ;(document.activeElement as HTMLElement).blur()
+    }
+    node.remove()
+    parent.appendChild(node)
+    if (scroller) {
+      scroller.scrollTop = 0
+    }
+    view.rerender(
+      <div>
+        <TaskPopover session={one()} now={now} />
+      </div>
+    )
+    await wait(0)
+  }
+  const list_ = (): HTMLElement => popup()!.querySelector<HTMLElement>('.tasks-scroll')!
+  const scrollDown = (): void => {
+    list_().scrollTop = 120
+    fireEvent.scroll(list_())
+  }
+
+  describe.each([
+    ['tells', true],
+    ['does not tell', false]
+  ])('when the card moves and the browser %s of the lost focus', (_, told) => {
+    it('keeps a popup opened by keyboard, with the focus on the button', async () => {
+      await movedInPlace(told, () => keyboardFocus(button()))
+      expect(popup()).not.toBeNull()
+      expect(document.activeElement).toBe(button())
+      void act(() => button().blur())
+      await wait(0)
+      expect(popup()).toBeNull()
+    })
+
+    it('keeps the place and the focus in a list read by keyboard', async () => {
+      await movedInPlace(told, () => {
+        keyboardFocus(button())
+        void act(() => list_().focus())
+        scrollDown()
+      })
+      expect(document.activeElement).toBe(list_())
+      expect(list_().scrollTop).toBe(120)
+    })
+
+    it('keeps the place in a pinned list', async () => {
+      await movedInPlace(told, () => {
+        click(button())
+        scrollDown()
+      })
+      expect(list_().scrollTop).toBe(120)
+    })
+
+    it('keeps the place and the focus in a sheet', async () => {
+      await movedInPlace(told, () => {
+        click(button(), 'touch')
+        scrollDown()
+      })
+      expect(list_().scrollTop).toBe(120)
+      expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Close' }))
+    })
+
+    it('keeps the focus on the button of a dismissed list, without opening it', async () => {
+      await movedInPlace(told, () => {
+        keyboardFocus(button())
+        fireEvent.keyDown(button(), { key: 'Escape' })
+      })
+      expect(document.activeElement).toBe(button())
+      expect(popup()).toBeNull()
+    })
   })
 
   it('counts a resumed item from when it was taken up again', () => {

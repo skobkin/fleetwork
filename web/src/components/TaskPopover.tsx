@@ -24,12 +24,14 @@ interface Open {
 // One for all buttons, so that only one list is open at a time.
 const useOpen = create<{ open: Open | null }>()(() => ({ open: null }))
 
-// Outside the components: both must outlive a card that is drawn anew.
+// Sorting moves a card, or draws it anew under another heading. A browser
+// without moveBefore then drops the focus and the scroll position inside, so
+// each drawing puts them back. What that takes is kept outside the components.
 let closing: ReturnType<typeof setTimeout> | undefined
 /** How far the open list is scrolled. */
 let scrolled = 0
-/** The session whose card was just removed with the focus in its progress. */
-let held: number | undefined
+/** Where the focus is among the progress buttons and lists, until it goes elsewhere. */
+let focused: { id: number; part: 'button' | 'list' } | undefined
 
 function stay(): void {
   clearTimeout(closing)
@@ -191,26 +193,20 @@ function Progress({ session: s, now }: { session: Summary; now: number }) {
   }
 
   useLayoutEffect(() => {
-    const own = wrapper.current
     count(id, 1)
-    // A card drawn anew has lost the focus, which may be what holds its list open.
-    const kept = useOpen.getState().open
-    if (held === id && kept?.id === id && kept.as === 'popup' && document.activeElement === document.body) {
-      returning.current = true
-      button.current?.focus({ preventScroll: true })
-      returning.current = false
-    }
 
     return () => {
       clearTimeout(timer.current)
       count(id, -1)
-      if (own?.contains(document.activeElement)) {
-        held = id
-      }
       queueMicrotask(() => {
-        held = undefined
+        if (mounted.get(id)) {
+          return
+        }
+        if (focused?.id === id) {
+          focused = undefined
+        }
         const last = useOpen.getState().open
-        if (!mounted.get(id) && last?.id === id) {
+        if (last?.id === id) {
           closeTasks()
           if (last.as === 'sheet') {
             refocus(id)
@@ -227,11 +223,28 @@ function Progress({ session: s, now }: { session: Summary; now: number }) {
     }
   })
 
+  // After every drawing too: any may have moved the card.
   useLayoutEffect(() => {
-    if (as) {
-      scroller.current!.scrollTop = scrolled
+    if (scroller.current?.scrollTop === 0) {
+      scroller.current.scrollTop = scrolled
     }
-  }, [as])
+    if (document.activeElement !== document.body) {
+      return
+    }
+    let lost: HTMLElement | null = null
+    if (as === 'sheet') {
+      lost = close.current
+    } else if (focused?.id === id) {
+      lost = (focused.part === 'list' && scroller.current) || button.current
+      // A list closed by hand stays closed, also in a card drawn anew.
+      dismissed.current = !as
+    }
+    if (lost) {
+      returning.current = true
+      lost.focus({ preventScroll: true })
+      returning.current = false
+    }
+  })
 
   // At once, not after the next frame: a key may follow the opening closely.
   useLayoutEffect(() => {
@@ -355,19 +368,24 @@ function Progress({ session: s, now }: { session: Summary; now: number }) {
     }
   }
   const blur = (e: FocusEvent): void => {
-    // Chromium also tells it of an element that is being removed. If its card
-    // is drawn anew elsewhere, the list stays open.
-    if (!wrapper.current) {
-      return
-    }
-    // A window that loses the focus gives it back to the same element, which
-    // must still be there.
-    if (document.activeElement === e.currentTarget) {
-      return
-    }
-    if (open && !open.pinned && !wrapper.current.contains(e.relatedTarget as Node | null)) {
-      hide()
-    }
+    const to = e.relatedTarget as Node | null
+    // Decided once the drawing is done: a moved card gets the focus back, and a
+    // window that loses it leaves it on the same element.
+    queueMicrotask(() => {
+      const own = wrapper.current
+      // Without its card there is nothing to decide: the new one takes over.
+      if (!own || own.contains(to) || own.contains(document.activeElement)) {
+        return
+      }
+      if (focused?.id === id) {
+        focused = undefined
+      }
+      dismissed.current = false
+      const last = useOpen.getState().open
+      if (last?.id === id && !last.pinned) {
+        hide()
+      }
+    })
   }
 
   const keepPlace = (e: Event): void => {
@@ -388,28 +406,27 @@ function Progress({ session: s, now }: { session: Summary; now: number }) {
         onClick={click}
         onPointerDown={(e) => (pointer.current = e.pointerType)}
         onFocus={(e) => {
+          focused = { id, part: 'button' }
           if (!returning.current && !dismissed.current && !open?.pinned && focusVisible(e.currentTarget)) {
             show({ as: 'popup', pinned: false, by: 'focus' })
           }
         }}
-        onBlur={(e) => {
-          const self = e.currentTarget
-          // A window that loses the focus leaves it on the button.
-          queueMicrotask(() => {
-            if (document.activeElement !== self) {
-              dismissed.current = false
-            }
-          })
-          blur(e)
-        }}
+        onBlur={blur}
       >
         <Meter counts={s.counts} />
       </button>
       {as === 'popup' && (
         <div class="tasks-popup" id={panel} ref={popup} role="dialog" aria-label="Tasks">
           {/* Focusable so that a long list can be scrolled by keyboard. */}
-          {/* eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex */}
-          <div class="tasks-scroll" ref={scroller} tabIndex={0} onBlur={blur} onScroll={keepPlace}>
+          <div
+            class="tasks-scroll"
+            ref={scroller}
+            // eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex
+            tabIndex={0}
+            onFocus={() => (focused = { id, part: 'list' })}
+            onBlur={blur}
+            onScroll={keepPlace}
+          >
             {list}
           </div>
         </div>
