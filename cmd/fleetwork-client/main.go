@@ -15,7 +15,7 @@ import (
 	"fleetwork/internal/hookclient"
 )
 
-// version is set with -ldflags "-X main.version=v1.2.3".
+// version is set with -ldflags "-X main.version=1.2.3".
 var version = "dev"
 
 const usage = `usage: fleetwork-client <command>

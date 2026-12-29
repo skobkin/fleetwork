@@ -56,8 +56,8 @@ The repository owner sets these in Woodpecker:
 
 1. Set the same `version` in `plugin/.claude-plugin/plugin.json` and
    `plugin/.codex-plugin/plugin.json`. Harnesses update a plugin by this version.
-2. Commit, then tag that commit `v<version>`.
+2. Commit, then tag that commit `<version>`, such as `0.1.0`, without a leading `v`.
 
 The tag publishes the client and plugin to a Forgejo release and the server image
-to Docker Hub and GHCR. `ci/check-plugin-version.sh` stops the release if the
-manifests and the tag differ.
+to Docker Hub and GHCR. `ci/check-release-tag.sh` fails the pipeline if the tag
+is not `X.Y.Z` or differs from the manifests.

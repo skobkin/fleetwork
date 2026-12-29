@@ -1,11 +1,12 @@
-# Publishes a release for a tag such as v0.1.0, after ci.yaml passed:
-# the client and plugin to a Forgejo release, the server image to Docker Hub and
-# GHCR. A tag with a suffix, such as v0.2.0-rc1, publishes nothing.
+# Publishes a release for a tag such as 0.1.0, after ci.yaml passed: the client
+# and plugin to a Forgejo release, the server image to Docker Hub and GHCR.
+#
+# It runs for every tag, and its first step fails for one that can't be released.
+# A filter here would skip such a tag silently and leave the pipeline green.
 #
 # Secrets: GITEA_TOKEN, DOCKER_LOGIN, DOCKER_TOKEN, GHCR_LOGIN, GHCR_TOKEN.
 when:
   - event: tag
-    evaluate: 'CI_COMMIT_TAG matches "^v[0-9]+[.][0-9]+[.][0-9]+$"'
 
 depends_on:
   - ci
@@ -21,11 +22,11 @@ clone:
       tags: true
 
 steps:
-  # Nothing is published for a tag that the plugin manifests don't carry.
-  - name: plugin-version
+  # Nothing is published unless the tag is X.Y.Z and the plugin manifests carry it.
+  - name: release-tag
     image: alpine:3.25
     commands:
-      - ci/check-plugin-version.sh "$CI_COMMIT_TAG"
+      - ci/check-release-tag.sh "$CI_COMMIT_TAG"
 
   # After the image: a push can be repeated, so the release appears only once
   # the image is there.
@@ -39,11 +40,10 @@ steps:
     commands:
       - goreleaser release --clean
 
-  # The plugin's own labels would replace the Dockerfile's. The image tags have
-  # no leading v; the version built in keeps it.
+  # The plugin's own labels would replace the Dockerfile's.
   - name: release-docker
     image: woodpeckerci/plugin-docker-buildx:6
-    depends_on: [plugin-version]
+    depends_on: [release-tag]
     settings:
       repo:
         - skobkin/fleetwork
@@ -55,7 +55,7 @@ steps:
       pull_image: true
       default_labels: false
       tags:
-        - ${CI_COMMIT_TAG##v}
+        - "${CI_COMMIT_TAG}"
         - latest
       # A mapping: the plugin reads a list as one string.
       build_args:

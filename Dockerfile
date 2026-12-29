@@ -3,7 +3,7 @@
 # The server image. The hook client and the plugin are not part of it; they are
 # published with the releases.
 #
-#   docker build --build-arg VERSION=v0.1.0 -t fleetwork .
+#   docker build --build-arg VERSION=0.1.0 -t fleetwork .
 #
 # The build stages run on the build platform and cross-compile, so building the
 # arm64 image needs no emulation.
@@ -23,7 +23,7 @@ RUN npm run build
 FROM --platform=$BUILDPLATFORM golang:${GO_VERSION}-alpine${ALPINE_VERSION} AS build
 ARG TARGETOS
 ARG TARGETARCH
-# The release tag, such as v0.1.0: the web interface links to that release.
+# The release tag, such as 0.1.0: the web interface links to that release.
 ARG VERSION=dev
 ENV CGO_ENABLED=0 GOTOOLCHAIN=local
 WORKDIR /src
