@@ -21,6 +21,8 @@ interface Options {
 
 const minDelay = 1000
 const maxDelay = 30_000
+// The server sends something at least every 25 s.
+const silentAfter = 70_000
 
 /** The delay before reconnecting: doubling, with up to a quarter of jitter. */
 export function backoff(attempt: number, random: () => number): number {
@@ -32,6 +34,7 @@ export function backoff(attempt: number, random: () => number): number {
 export class LiveSocket {
   private socket: SocketLike | null = null
   private timer: ReturnType<typeof setTimeout> | undefined
+  private watchdog: ReturnType<typeof setTimeout> | undefined
   private attempt = 0
   private stopped = true
   status: ConnectionStatus = 'offline'
@@ -60,6 +63,7 @@ export class LiveSocket {
 
   private discard(): void {
     clearTimeout(this.timer)
+    clearTimeout(this.watchdog)
     if (this.socket) {
       this.socket.onmessage = null
       this.socket.onclose = null
@@ -78,7 +82,9 @@ export class LiveSocket {
     this.setStatus('connecting')
     const socket = create(this.options.url)
     this.socket = socket
+    this.expect()
     socket.onmessage = (e) => {
+      this.expect()
       const message = JSON.parse(e.data as string) as WSMessage
       this.options.onMessage(message)
       if (message.type === 'snapshot') {
@@ -86,12 +92,20 @@ export class LiveSocket {
         this.setStatus('live')
       }
     }
-    socket.onclose = () => {
-      this.socket = null
-      this.setStatus('offline')
-      this.timer = setTimeout(() => this.open(), backoff(this.attempt++, this.options.random ?? Math.random))
-      this.options.onLost()
-    }
+    socket.onclose = () => this.lost()
+  }
+
+  /** Gives the connection up if nothing arrives in time. */
+  private expect(): void {
+    clearTimeout(this.watchdog)
+    this.watchdog = setTimeout(() => this.lost(), silentAfter)
+  }
+
+  private lost(): void {
+    this.discard()
+    this.setStatus('offline')
+    this.timer = setTimeout(() => this.open(), backoff(this.attempt++, this.options.random ?? Math.random))
+    this.options.onLost()
   }
 }
 

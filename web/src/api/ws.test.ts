@@ -91,6 +91,41 @@ describe('LiveSocket', () => {
   })
 })
 
+describe('a connection that dies without closing', () => {
+  const ping = { type: 'ping', server_time: '2026-12-29T12:00:25Z' }
+
+  it('is replaced after 70 s without any message', () => {
+    const { statuses, onLost } = setup()
+    const first = FakeSocket.last
+    first.send(snapshot)
+    vi.advanceTimersByTime(69_999)
+    expect(statuses.at(-1)).toBe('live')
+    vi.advanceTimersByTime(1)
+    expect(statuses.at(-1)).toBe('offline')
+    expect(first.closed).toBe(true)
+    expect(onLost).toHaveBeenCalledTimes(1)
+    vi.advanceTimersByTime(1000)
+    expect(FakeSocket.all).toHaveLength(2)
+  })
+
+  it('stays while pings arrive', () => {
+    const { statuses } = setup()
+    FakeSocket.last.send(snapshot)
+    for (let i = 0; i < 10; i++) {
+      vi.advanceTimersByTime(25_000)
+      FakeSocket.last.send(ping)
+    }
+    expect(FakeSocket.all).toHaveLength(1)
+    expect(statuses.at(-1)).toBe('live')
+  })
+
+  it('is given up too when it never sends anything', () => {
+    setup()
+    vi.advanceTimersByTime(71_000)
+    expect(FakeSocket.all).toHaveLength(2)
+  })
+})
+
 describe('watchWake', () => {
   it('reconnects when the tab is shown after a while, even if the socket looks open', () => {
     const { live } = setup()

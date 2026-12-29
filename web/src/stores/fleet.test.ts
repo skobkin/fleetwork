@@ -52,6 +52,17 @@ describe('fleet store', () => {
     expect(serverNow()).toBe(Date.parse(at) + 5000)
   })
 
+  it('is not set back by a message that waited out a sleep', () => {
+    apply(snap(1), Date.parse(at))
+    apply({ type: 'ping', server_time: '2026-12-29T12:00:25Z' }, Date.parse(at) + 3 * 3600_000)
+    apply({ type: 'session', server_time: '2026-12-29T12:00:30Z', session: session({ id: 2 }) }, Date.parse(at) + 3 * 3600_000)
+    expect(useFleet.getState().offset).toBe(0)
+
+    // A new snapshot is fresh, and replaces the estimate.
+    apply(snap(1), Date.parse(at) + 60_000)
+    expect(useFleet.getState().offset).toBe(-60_000)
+  })
+
   it('counts machine changes', () => {
     apply({ type: 'machines_changed' })
     apply({ type: 'machines_changed' })

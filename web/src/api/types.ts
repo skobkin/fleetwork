@@ -115,3 +115,5 @@ export type WSMessage =
   | { type: 'session'; server_time: string; session: Summary }
   | { type: 'session_removed'; id: number }
   | { type: 'machines_changed' }
+  // Sent every 25 s, so that a dead connection can be told from a quiet one.
+  | { type: 'ping'; server_time: string }

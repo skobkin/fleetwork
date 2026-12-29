@@ -25,6 +25,12 @@ const without = (sessions: Record<number, Summary>, id: number): Record<number, 
   return rest
 }
 
+// A message can wait in the browser while the computer sleeps, and would then
+// seem to come from the past. So between snapshots, which are fresh, the clock
+// is only ever moved forward.
+const forward = (offset: number, serverTime: string, receivedAt: number): number =>
+  Math.max(offset, Date.parse(serverTime) - receivedAt)
+
 export const useFleet = create<Fleet>()((set) => ({
   ...empty,
   apply: (message, receivedAt = Date.now()) =>
@@ -40,12 +46,14 @@ export const useFleet = create<Fleet>()((set) => ({
           const s = message.session
 
           return {
-            offset: Date.parse(message.server_time) - receivedAt,
+            offset: forward(state.offset, message.server_time, receivedAt),
             sessions: s.state === 'ended' ? without(state.sessions, s.id) : { ...state.sessions, [s.id]: s }
           }
         }
         case 'session_removed':
           return { sessions: without(state.sessions, message.id) }
+        case 'ping':
+          return { offset: forward(state.offset, message.server_time, receivedAt) }
         case 'machines_changed':
           return { machinesVersion: state.machinesVersion + 1 }
       }
