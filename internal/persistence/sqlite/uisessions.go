@@ -55,3 +55,15 @@ func (s *Store) DeleteUISessionsExceptFingerprint(ctx context.Context, fingerpri
 
 	return res.RowsAffected()
 }
+
+// DeleteExpiredUISessions removes the sessions last used at or before seenBy
+// or created at or before createdBy, and returns how many.
+func (s *Store) DeleteExpiredUISessions(ctx context.Context, seenBy, createdBy time.Time) (int64, error) {
+	res, err := s.write.ExecContext(ctx, "DELETE FROM ui_sessions WHERE last_seen_at <= ? OR created_at <= ?",
+		nanos(seenBy), nanos(createdBy))
+	if err != nil {
+		return 0, err
+	}
+
+	return res.RowsAffected()
+}

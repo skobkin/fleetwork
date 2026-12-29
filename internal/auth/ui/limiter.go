@@ -1,0 +1,92 @@
+package ui
+
+import (
+	"net/netip"
+	"slices"
+	"sync"
+	"time"
+)
+
+// Failed logins allowed within limitWindow.
+const (
+	limitWindow  = 15 * time.Minute
+	limitAddress = 5
+	limitOverall = 30
+)
+
+type attempt struct {
+	address netip.Prefix
+	at      time.Time
+	cleared bool // a later success of the address: counts only overall
+}
+
+// limiter counts failed logins. An attempt counts from the moment it is
+// admitted, so parallel requests cannot all get past the check. Only admitted
+// attempts are kept, which bounds the list to limitOverall entries.
+type limiter struct {
+	mu       sync.Mutex
+	attempts []*attempt
+}
+
+// addressKey groups IPv6 addresses by /64, which one subscriber usually owns.
+func addressKey(a netip.Addr) netip.Prefix {
+	bits := a.BitLen()
+	if a.Is6() {
+		bits = 64
+	}
+	// The zero Addr yields the zero Prefix, which unknown addresses share.
+	p, _ := a.Prefix(bits)
+
+	return p
+}
+
+// admit records an attempt, or returns how long the address has to wait.
+func (l *limiter) admit(address netip.Prefix, now time.Time) (*attempt, time.Duration) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.attempts = slices.DeleteFunc(l.attempts, func(a *attempt) bool { return now.Sub(a.at) >= limitWindow })
+
+	var own, all []time.Time
+	for _, a := range l.attempts {
+		all = append(all, a.at)
+		if a.address == address && !a.cleared {
+			own = append(own, a.at)
+		}
+	}
+	var wait time.Duration
+	for _, c := range []struct {
+		times []time.Time
+		limit int
+	}{{own, limitAddress}, {all, limitOverall}} {
+		if len(c.times) >= c.limit {
+			oldest := slices.MinFunc(c.times, time.Time.Compare)
+			wait = max(wait, oldest.Add(limitWindow).Sub(now))
+		}
+	}
+	if wait > 0 {
+		return nil, wait
+	}
+	a := &attempt{address: address, at: now}
+	l.attempts = append(l.attempts, a)
+
+	return a, 0
+}
+
+// forget removes an attempt that turned out not to be a failure.
+func (l *limiter) forget(a *attempt) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.attempts = slices.DeleteFunc(l.attempts, func(x *attempt) bool { return x == a })
+}
+
+// succeed removes a successful attempt and resets its address.
+func (l *limiter) succeed(a *attempt) {
+	l.forget(a)
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	for _, x := range l.attempts {
+		if x.address == a.address {
+			x.cleared = true
+		}
+	}
+}
