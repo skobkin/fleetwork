@@ -1,0 +1,170 @@
+{
+  "hooks": {
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "sh -c 'c=$(command -v fleetwork-client || echo \"$HOME/.local/bin/fleetwork-client\"); [ -x \"$c\" ] && exec \"$c\" hook claude; exit 0'",
+            "timeout": 5
+          }
+        ]
+      }
+    ],
+    "UserPromptSubmit": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "sh -c 'c=$(command -v fleetwork-client || echo \"$HOME/.local/bin/fleetwork-client\"); [ -x \"$c\" ] && exec \"$c\" hook claude; exit 0'",
+            "timeout": 5
+          }
+        ]
+      }
+    ],
+    "PreToolUse": [
+      {
+        "matcher": "^mcp__fleetwork__plan_(set|update)$",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "sh -c 'c=$(command -v fleetwork-client || echo \"$HOME/.local/bin/fleetwork-client\"); [ -x \"$c\" ] && exec \"$c\" hook claude plan; exit 0'",
+            "timeout": 5
+          }
+        ]
+      },
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "sh -c 'c=$(command -v fleetwork-client || echo \"$HOME/.local/bin/fleetwork-client\"); [ -x \"$c\" ] && exec \"$c\" hook claude; exit 0'",
+            "timeout": 5,
+            "async": true
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "sh -c 'c=$(command -v fleetwork-client || echo \"$HOME/.local/bin/fleetwork-client\"); [ -x \"$c\" ] && exec \"$c\" hook claude; exit 0'",
+            "timeout": 5
+          }
+        ]
+      }
+    ],
+    "PostToolUseFailure": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "sh -c 'c=$(command -v fleetwork-client || echo \"$HOME/.local/bin/fleetwork-client\"); [ -x \"$c\" ] && exec \"$c\" hook claude; exit 0'",
+            "timeout": 5
+          }
+        ]
+      }
+    ],
+    "PermissionDenied": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "sh -c 'c=$(command -v fleetwork-client || echo \"$HOME/.local/bin/fleetwork-client\"); [ -x \"$c\" ] && exec \"$c\" hook claude; exit 0'",
+            "timeout": 5
+          }
+        ]
+      }
+    ],
+    "PermissionRequest": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "sh -c 'c=$(command -v fleetwork-client || echo \"$HOME/.local/bin/fleetwork-client\"); [ -x \"$c\" ] && exec \"$c\" hook claude; exit 0'",
+            "timeout": 5
+          }
+        ]
+      }
+    ],
+    "Notification": [
+      {
+        "matcher": "permission_prompt|elicitation_dialog|agent_needs_input",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "sh -c 'c=$(command -v fleetwork-client || echo \"$HOME/.local/bin/fleetwork-client\"); [ -x \"$c\" ] && exec \"$c\" hook claude; exit 0'",
+            "timeout": 5
+          }
+        ]
+      }
+    ],
+    "SubagentStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "sh -c 'c=$(command -v fleetwork-client || echo \"$HOME/.local/bin/fleetwork-client\"); [ -x \"$c\" ] && exec \"$c\" hook claude; exit 0'",
+            "timeout": 5
+          }
+        ]
+      }
+    ],
+    "SubagentStop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "sh -c 'c=$(command -v fleetwork-client || echo \"$HOME/.local/bin/fleetwork-client\"); [ -x \"$c\" ] && exec \"$c\" hook claude; exit 0'",
+            "timeout": 5
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "sh -c 'c=$(command -v fleetwork-client || echo \"$HOME/.local/bin/fleetwork-client\"); [ -x \"$c\" ] && exec \"$c\" hook claude; exit 0'",
+            "timeout": 5
+          }
+        ]
+      }
+    ],
+    "StopFailure": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "sh -c 'c=$(command -v fleetwork-client || echo \"$HOME/.local/bin/fleetwork-client\"); [ -x \"$c\" ] && exec \"$c\" hook claude; exit 0'",
+            "timeout": 5
+          }
+        ]
+      }
+    ],
+    "Interrupt": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "sh -c 'c=$(command -v fleetwork-client || echo \"$HOME/.local/bin/fleetwork-client\"); [ -x \"$c\" ] && exec \"$c\" hook claude; exit 0'",
+            "timeout": 3
+          }
+        ]
+      }
+    ],
+    "SessionEnd": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "sh -c 'c=$(command -v fleetwork-client || echo \"$HOME/.local/bin/fleetwork-client\"); [ -x \"$c\" ] && exec \"$c\" hook claude; exit 0'",
+            "timeout": 3
+          }
+        ]
+      }
+    ]
+  }
+}

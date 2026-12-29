@@ -1,0 +1,12 @@
+{
+  "name": "fleetwork",
+  "version": "1.0.0",
+  "description": "Shows this agent's plan and status on your Fleetwork dashboard",
+  "author": {
+    "name": "skobkin"
+  },
+  "homepage": "https://git.skobk.in/skobkin/fleetwork",
+  "license": "MIT",
+  "hooks": "./hooks/codex.json",
+  "skills": "./skills/"
+}

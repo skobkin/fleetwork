@@ -1,0 +1,14 @@
+{
+  "name": "fleetwork",
+  "description": "Fleetwork plugin for Claude Code and Codex",
+  "owner": {
+    "name": "skobkin"
+  },
+  "plugins": [
+    {
+      "name": "fleetwork",
+      "source": "./plugin",
+      "description": "Shows this agent's plan and status on your Fleetwork dashboard"
+    }
+  ]
+}

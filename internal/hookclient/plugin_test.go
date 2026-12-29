@@ -1,0 +1,158 @@
+package hookclient
+
+import (
+	"encoding/json"
+	"maps"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strings"
+	"testing"
+
+	"fleetwork/internal/hookproto"
+)
+
+type hookFile struct {
+	Hooks map[string][]struct {
+		Matcher string `json:"matcher"`
+		Hooks   []struct {
+			Type    string `json:"type"`
+			Command string `json:"command"`
+			Timeout int    `json:"timeout"`
+			Async   bool   `json:"async"`
+		} `json:"hooks"`
+	} `json:"hooks"`
+}
+
+func readJSON(t *testing.T, path string, v any) {
+	t.Helper()
+	b, err := os.ReadFile(filepath.Join("..", "..", path))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(b, v); err != nil {
+		t.Fatalf("%s: %v", path, err)
+	}
+}
+
+func command(harness, extra string) string {
+	return `sh -c 'c=$(command -v fleetwork-client || echo "$HOME/.local/bin/fleetwork-client"); ` +
+		`[ -x "$c" ] && exec "$c" hook ` + harness + extra + `; exit 0'`
+}
+
+func TestPluginHooks(t *testing.T) {
+	common := []string{
+		"SessionStart", "SessionEnd", "UserPromptSubmit", "PreToolUse", "PostToolUse", "PermissionRequest",
+		"Stop", "Interrupt", "SubagentStart", "SubagentStop",
+	}
+	events := map[string][]string{
+		"claude": append(slices.Clone(common), "PostToolUseFailure", "PermissionDenied", "Notification", "StopFailure"),
+		"codex":  common,
+	}
+	for harness, want := range events {
+		var f hookFile
+		readJSON(t, "plugin/hooks/"+harness+".json", &f)
+		got := slices.Sorted(maps.Keys(f.Hooks))
+		slices.Sort(want)
+		if !slices.Equal(got, want) {
+			t.Errorf("%s events: %v", harness, got)
+		}
+		for event, groups := range f.Hooks {
+			if event != "PreToolUse" && len(groups) != 1 {
+				t.Errorf("%s %s: %d entries would send duplicates", harness, event, len(groups))
+			}
+			for _, g := range groups {
+				h := g.Hooks[0]
+				plan := event == "PreToolUse" && g.Matcher != ""
+				extra := ""
+				if plan {
+					extra = " plan"
+				}
+				if len(g.Hooks) != 1 || h.Type != "command" || h.Command != command(harness, extra) {
+					t.Errorf("%s %s: command %q", harness, event, h.Command)
+				}
+				if h.Async != (event == "PreToolUse" && !plan) {
+					t.Errorf("%s %s: async %v", harness, event, h.Async)
+				}
+				// Codex allows 3 s at most for these two; the client needs up to 2.5 s.
+				short := event == "SessionEnd" || event == "Interrupt"
+				if h.Timeout < 3 || (short && h.Timeout != 3) {
+					t.Errorf("%s %s: timeout %d", harness, event, h.Timeout)
+				}
+			}
+		}
+		pre := f.Hooks["PreToolUse"]
+		if len(pre) != 2 || pre[1].Matcher != "" {
+			t.Fatalf("%s PreToolUse: %+v", harness, pre)
+		}
+		re := regexp.MustCompile(pre[0].Matcher)
+		for tool, match := range map[string]bool{
+			hookproto.ToolPlanSet: true, hookproto.ToolPlanUpdate: true,
+			"Bash": false, "mcp__other__plan_set": false, "mcp__fleetwork__plan_settings": false,
+		} {
+			if re.MatchString(tool) != match {
+				t.Errorf("%s matcher on %s", harness, tool)
+			}
+		}
+	}
+}
+
+func TestPluginManifests(t *testing.T) {
+	// Both harnesses load hooks/hooks.json by default, which would add to these.
+	if _, err := os.Stat("../../plugin/hooks/hooks.json"); err == nil {
+		t.Error("plugin/hooks/hooks.json would be loaded by both harnesses")
+	}
+	var claude, codex struct {
+		Name, Version, Hooks, Skills, License string
+	}
+	readJSON(t, "plugin/.claude-plugin/plugin.json", &claude)
+	readJSON(t, "plugin/.codex-plugin/plugin.json", &codex)
+	if claude.Name != "fleetwork" || claude.Hooks != "./hooks/claude.json" || claude.License != "MIT" {
+		t.Errorf("claude: %+v", claude)
+	}
+	if codex.Name != "fleetwork" || codex.Hooks != "./hooks/codex.json" || codex.Skills != "./skills/" {
+		t.Errorf("codex: %+v", codex)
+	}
+	if claude.Version != codex.Version || claude.Version == "" {
+		t.Errorf("versions %q %q", claude.Version, codex.Version)
+	}
+	var market struct {
+		Name    string
+		Plugins []struct{ Name, Source string }
+	}
+	readJSON(t, ".claude-plugin/marketplace.json", &market)
+	if market.Name != "fleetwork" || len(market.Plugins) != 1 || market.Plugins[0].Source != "./plugin" {
+		t.Errorf("marketplace: %+v", market)
+	}
+	skill, err := os.ReadFile("../../plugin/skills/fleetwork/SKILL.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n := strings.Count(string(skill), "\n"); n >= 60 {
+		t.Errorf("skill has %d lines", n)
+	}
+}
+
+func TestHookCommandWithoutClient(t *testing.T) {
+	home := t.TempDir()
+	cmd := exec.Command("sh", "-c", command("claude", ""))
+	cmd.Env = []string{"HOME=" + home, "PATH=/usr/bin:/bin"}
+	out, err := cmd.CombinedOutput()
+	if err != nil || len(out) != 0 {
+		t.Errorf("%v %q", err, out)
+	}
+	// Installed outside PATH, it is still found.
+	bin := filepath.Join(home, ".local", "bin", "fleetwork-client")
+	write(t, bin, "#!/bin/sh\necho \"$@\"\n")
+	if err := os.Chmod(bin, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	cmd = exec.Command("sh", "-c", command("codex", " plan"))
+	cmd.Env = []string{"HOME=" + home, "PATH=/usr/bin:/bin"}
+	out, err = cmd.CombinedOutput()
+	if err != nil || string(out) != "hook codex plan\n" {
+		t.Errorf("%v %q", err, out)
+	}
+}

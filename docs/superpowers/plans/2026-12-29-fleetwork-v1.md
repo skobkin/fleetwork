@@ -266,15 +266,15 @@ Use the `frontend-design` skill. Dense and calm; state is the strongest signal a
 - `configure --url … --key …` (`--key -` reads stdin).
 - Hook command: `sh -c 'c=$(command -v fleetwork-client || echo "$HOME/.local/bin/fleetwork-client"); [ -x "$c" ] && exec "$c" hook claude; exit 0'`.
 
-- [ ] Privacy test: for every recorded payload, the request body has only `Event` fields and never contains `SECRET-CONTENT`, tool input or output values.
-- [ ] Output tests per harness: context, stop block, and for the two plan tools (`mcp__fleetwork__plan_set`, `mcp__fleetwork__plan_update`) the full original input plus stamp fields and `permissionDecision: "allow"`; nothing for any other tool, whatever the server replies.
-- [ ] Delivery tests: every tool start and finish is sent, with its tool-use ID; parallel processes share the failure pause safely.
-- [ ] `PreToolUse` hooks are `async: true`, except the one matching the two plan tools.
-- [ ] Failure tests: server down, slow (over 2 s), 401, 500, invalid JSON, missing config, unreadable state directory, invalid stdin: exit 0, no output, within 2.5 s; 60 s pause for routine events only; the plan-tool stamp is still written when the server is down.
-- [ ] Git tests: main checkout, linked worktree (project is the main checkout's name), no repository, deleted directory, spaces and Unicode; Git calls limited to 500 ms.
-- [ ] `doctor` checks: config, file mode, connection, key, versions, plugin hooks, MCP server named `fleetwork`; exit 1 on a problem and never prints the key.
-- [ ] `claude plugin validate` passes. Skill under 60 lines: when to plan, item size, statuses, replanning, blocked, sub-agents.
-- [ ] Implement, run the Go checks, commit in logical steps.
+- [x] Privacy test: for every recorded payload, the request body has only `Event` fields and never contains `SECRET-CONTENT`, tool input or output values.
+- [x] Output tests per harness: context, stop block, and for the two plan tools (`mcp__fleetwork__plan_set`, `mcp__fleetwork__plan_update`) the full original input plus stamp fields and `permissionDecision: "allow"`; nothing for any other tool, whatever the server replies.
+- [x] Delivery tests: every tool start and finish is sent, with its tool-use ID; parallel processes share the failure pause safely.
+- [x] `PreToolUse` hooks are `async: true`, except the one matching the two plan tools.
+- [x] Failure tests: server down, slow (over 2 s), 401, 500, invalid JSON, missing config, unreadable state directory, invalid stdin: exit 0, no output, within 2.5 s; 60 s pause for routine events only; the plan-tool stamp is still written when the server is down.
+- [x] Git tests: main checkout, linked worktree (project is the main checkout's name), no repository, deleted directory, spaces and Unicode; Git calls limited to 500 ms.
+- [x] `doctor` checks: config, file mode, connection, key, versions, plugin hooks, MCP server named `fleetwork`; exit 1 on a problem and never prints the key.
+- [x] `claude plugin validate` passes. Skill under 60 lines: when to plan, item size, statuses, replanning, blocked, sub-agents.
+- [x] Implement, run the Go checks, commit in logical steps.
 
 ---
 
