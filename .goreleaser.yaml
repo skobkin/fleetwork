@@ -1,0 +1,90 @@
+# yaml-language-server: $schema=https://raw.githubusercontent.com/goreleaser/goreleaser/v2.20.7/www/docs/static/schema.json
+version: 2
+
+project_name: fleetwork
+
+# A release holds the hook client and the plugin. The server is published as a
+# container image only (Dockerfile). The file names are part of the setup
+# commands in web/src/lib/setup.ts and in README.md.
+builds:
+  - id: client
+    main: ./cmd/fleetwork-client
+    binary: fleetwork-client
+    env:
+      - CGO_ENABLED=0
+    goos:
+      - linux
+      - darwin
+    goarch:
+      - amd64
+      - arm64
+    flags:
+      - -trimpath
+    ldflags:
+      - -s -w -X main.version={{ .Version }}
+    mod_timestamp: "{{ .CommitTimestamp }}"
+
+archives:
+  - id: client
+    ids:
+      - client
+    formats:
+      - tar.gz
+    name_template: "fleetwork-client_{{ .Version }}_{{ .Os }}_{{ .Arch }}"
+    builds_info:
+      mtime: "{{ .CommitDate }}"
+    files:
+      - src: LICENSE
+        info:
+          mtime: "{{ .CommitDate }}"
+
+  # A complete local marketplace folder: unpack it and add the folder.
+  - id: plugin
+    meta: true
+    formats:
+      - zip
+    name_template: "fleetwork-plugin_{{ .Version }}"
+    files:
+      - src: .claude-plugin/marketplace.json
+        info:
+          mtime: "{{ .CommitDate }}"
+      - src: plugin/**/*
+        info:
+          mtime: "{{ .CommitDate }}"
+      - src: LICENSE
+        info:
+          mtime: "{{ .CommitDate }}"
+
+checksum:
+  name_template: checksums.txt
+  algorithm: sha256
+
+changelog:
+  groups:
+    - title: BC Breaking
+      regexp: '^[[:word:]]+(\([^)]*\))?!:'
+      order: 0
+    - title: Features
+      regexp: '^feat(\([^)]*\))?!?:'
+      order: 1
+    - title: Fixes
+      regexp: '^fix(\([^)]*\))?!?:'
+      order: 2
+    - title: Other changes
+      order: 999
+  filters:
+    exclude:
+      - '^docs(\([^)]*\))?!?:'
+      - '^test(\([^)]*\))?!?:'
+      - '^style(\([^)]*\))?!?:'
+      - '^ci(\([^)]*\))?!?:'
+
+release:
+  prerelease: auto
+  gitea:
+    owner: skobkin
+    name: fleetwork
+
+gitea_urls:
+  api: https://git.skobk.in/api/v1
+  download: https://git.skobk.in
