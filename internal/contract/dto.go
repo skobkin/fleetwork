@@ -75,6 +75,7 @@ type Summary struct {
 	Subagents        []Subagent     `json:"subagents"` // running ones; all in a Detail
 	ToolCalls        int            `json:"tool_calls"`
 	StartedAt        time.Time      `json:"started_at"`
+	StateSince       time.Time      `json:"state_since"`
 	LastChangeAt     time.Time      `json:"last_change_at"`
 	LastActivityAt   time.Time      `json:"last_activity_at"`
 	EndedAt          *time.Time     `json:"ended_at"`
@@ -221,7 +222,7 @@ func FromSession(rec domain.SessionRecord, now time.Time) Summary {
 		BackgroundTasks: s.BackgroundTasks,
 		Subagents:       subagents(s.Subagents, true),
 		ToolCalls:       s.ToolCalls,
-		StartedAt:       s.StartedAt, LastChangeAt: s.LastChangeAt, LastActivityAt: s.LastEventAt, EndedAt: s.EndedAt,
+		StartedAt:       s.StartedAt, LastChangeAt: s.LastChangeAt, StateSince: s.StateSince, LastActivityAt: s.LastEventAt, EndedAt: s.EndedAt,
 	}
 	if tool, ok := domain.CurrentTool(s); ok && (s.State == domain.StateWorking || s.State == domain.StateWaiting) {
 		out.Tool = &Tool{Name: tool.Name, StartedAt: tool.StartedAt}

@@ -30,6 +30,11 @@ describe('describeStatus', () => {
     expect(describeStatus(session({ state, tool: null }), at('12:02:00'))).toMatchObject({ label, detail })
   })
 
+  it('counts waiting from when it began, whatever happens meanwhile', () => {
+    const s = session({ state: 'waiting', tool: null, state_since: '2026-12-29T11:40:00Z', last_activity_at: '2026-12-29T11:59:30Z' })
+    expect(describeStatus(s, at('12:00:00')).detail).toBe('for 20 min')
+  })
+
   it('says when an ended session ended', () => {
     const s = session({ state: 'ended', tool: null, ended_at: '2026-12-29T11:00:00Z' })
     expect(describeStatus(s, at('12:00:00'))).toMatchObject({ label: 'Ended', detail: '1 h ago' })

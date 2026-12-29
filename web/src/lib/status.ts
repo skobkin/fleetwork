@@ -65,6 +65,8 @@ function detailOf(s: Summary, kind: Kind, now: number): string {
 
       return running > 0 ? plural(running, 'sub-agent') : ''
     case 'waiting':
+      // A sub-agent may be active while the session waits for the user.
+      return `for ${duration(since(s.state_since, now))}`
     case 'idle':
     case 'quiet':
       return `for ${silent}`

@@ -96,7 +96,7 @@ type Summary = {
   badges: ("no_plan"|"plan_complete"|"stale"|"bulk_ticked")[];
   tool: {name: string; started_at: string}|null; background_tasks: number;
   subagents: {id: string; type: string; started_at: string; ended_at: string|null}[]; // running only in Summary
-  tool_calls: number; started_at: string; last_change_at: string; last_activity_at: string; ended_at: string|null;
+  tool_calls: number; started_at: string; state_since: string; last_change_at: string; last_activity_at: string; ended_at: string|null;
 }
 type Item = {id,text,status,note: string; created_at, changed_at: string; started_at, finished_at: string|null}
 type Plan = {id: number; goal: string; reason: string; revision: number; status: "current"|"archived"; created_at: string; archived_at: string|null; items: Item[]}

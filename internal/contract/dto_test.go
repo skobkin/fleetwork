@@ -58,6 +58,8 @@ func record(state domain.State) domain.SessionRecord {
 			{ID: "a0", Type: "Explore", StartedAt: ago(20 * time.Minute), EndedAt: ptr(ago(10 * time.Minute))},
 		}
 	case domain.StateWaiting:
+		// Longer than the last activity: a sub-agent is still busy.
+		r.StateSince = ago(5 * time.Minute)
 		r.Plan = plan
 		r.Plan.Items[1].Status = domain.ItemBlocked
 		r.Plan.Items[1].Note = "Which provider?"
@@ -204,7 +206,7 @@ func keys(t *testing.T, v any) []string {
 func TestJSONNames(t *testing.T) {
 	d := FromDetail(detail(), now)
 	summary := "id machine harness harness_session_id project cwd branch model state unconfirmed pinned goal counts " +
-		"current_item item_texts badges tool background_tasks subagents tool_calls started_at last_change_at last_activity_at ended_at"
+		"current_item item_texts badges tool background_tasks subagents tool_calls started_at state_since last_change_at last_activity_at ended_at"
 	for name, c := range map[string]struct {
 		value any
 		want  string

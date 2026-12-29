@@ -11,6 +11,7 @@ import quiet from '../../../internal/contract/testdata/summary_quiet.json'
 import waiting from '../../../internal/contract/testdata/summary_waiting.json'
 import working from '../../../internal/contract/testdata/summary_working.json'
 import wsMachines from '../../../internal/contract/testdata/ws_machines.json'
+import wsPing from '../../../internal/contract/testdata/ws_ping.json'
 import wsSession from '../../../internal/contract/testdata/ws_session.json'
 import wsRemoved from '../../../internal/contract/testdata/ws_session_removed.json'
 import wsSnapshot from '../../../internal/contract/testdata/ws_snapshot.json'
@@ -65,6 +66,7 @@ const summaryShape: Shape<Summary> = {
   subagents: list(subagent),
   tool_calls: num,
   started_at: time,
+  state_since: time,
   last_change_at: time,
   last_activity_at: time,
   ended_at: orNull(time)
@@ -133,5 +135,6 @@ describe('shared fixtures match the declared types', () => {
     expect(wsSession.type).toBe('session')
     expect(summary(wsSession.session)).toBe(true)
     expect([wsRemoved.type, num(wsRemoved.id), wsMachines.type]).toEqual(['session_removed', true, 'machines_changed'])
+    expect([wsPing.type, time(wsPing.server_time)]).toEqual(['ping', true])
   })
 })

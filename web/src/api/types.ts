@@ -43,6 +43,7 @@ export interface Summary {
   subagents: Subagent[]
   tool_calls: number
   started_at: string
+  state_since: string
   last_change_at: string
   last_activity_at: string
   ended_at: string | null
