@@ -31,11 +31,12 @@ Findings that shaped the design:
 ## Design
 
 ### Model
-The **session** is the main entity; plans are an optional part of it. SQLite tables: `machine_keys`, `sessions`, `plans`, `items`, `subagents`, `events` (append-only, feeds the timeline), `ui_sessions`.
+The **session** is the main entity; plans are an optional part of it. SQLite tables: `machines`, `sessions`, `plans`, `items`, `subagents`, `events` (append-only, feeds the timeline), `ui_sessions`.
 
-- **Session:** machine, harness, harness session ID, cwd, project, branch, model, state, timestamps. Unique per machine key + harness + harness session ID, so one key can never touch or claim another key's session.
+- **Session:** machine, harness, harness session ID, cwd, project, branch, model, state, timestamps. Unique per machine + harness + harness session ID, so one key can never touch or claim another machine's session.
+- **Machine:** name and its current key (lookup prefix and hash). A machine outlives its key: replacing a leaked key keeps its sessions, plans and history. Revoking the key ends the machine's open sessions; history stays until retention removes it.
 - **Plan:** goal, reason, status (current or archived), timestamps. A session can have several over time; one is current.
-- **Item:** short ID (unique within the session), text, status (`pending`, `in_progress`, `blocked`, `done`, `cancelled`), note, timestamps for creation, start, finish and last change.
+- **Item:** server-assigned ID such as `p1.3` (plan 1, item 3; unique within the session), text, status (`pending`, `in_progress`, `blocked`, `done`, `cancelled`), note, timestamps for creation, start, finish and last change.
 - **Progress:** `done / (all - cancelled)` of the current plan.
 - **Last change:** last plan or state change. Plain activity is stored and shown separately, so cards don't reshuffle every few seconds.
 - **Project:** name of the main git checkout, so worktrees group with their repo; otherwise the cwd's base name.
@@ -49,13 +50,32 @@ The **session** is the main entity; plans are an optional part of it. SQLite tab
 | quiet | was working, but no event for 15 min and no tool in flight |
 | ended | session end, `FW_IDLE_END_HOURS` (default 4) idle or quiet, or 24 h waiting |
 
-- **Long tool calls:** a running tool keeps the session "working" for up to 2 h; the card shows the tool name and its age.
+- **Long tool calls:** a running tool keeps the session "working" for up to 2 h. Hooks can't tell a long build from a killed machine, so after 15 min without any event the card is shown as unconfirmed ("no signal for 22 min, running Bash") and looks clearly different from a live one.
+- **Background work:** if a turn ends while background tasks are still running, the session stays "working" (unconfirmed after 15 min) and the stop is not blocked. Claude Code lists such tasks in its stop event; Codex doesn't, so there the session becomes idle.
 - **Late events:** each event carries the client's start time, and older events never overwrite a newer state.
 - **Lost endings:** a sub-agent with no activity for 30 min counts as finished. A waiting session is unpinned after 4 h.
 - **Reopening:** any new event reopens an ended session. Clear and fork create a new one.
 - **Context:** after compaction or resume, the current plan is put back into the agent's context.
 
-The exact event-to-state table per harness comes out of a live hook test done before implementation.
+#### Hook events (verified live on Claude Code 2.1.358 and Codex CLI 0.173.0)
+
+| Event | Claude | Codex | Effect |
+|---|---|---|---|
+| `SessionStart` (`startup`, `resume`, `clear`, `compact`, `fork`) | yes | yes (`startup` and `resume` seen) | register, idle; `compact` keeps the current state; injects the instruction or current plan |
+| `UserPromptSubmit` | yes | yes | working; new user turn |
+| `PreToolUse` | yes | yes | working, tool in flight; `AskUserQuestion` sets waiting |
+| `PostToolUse`, `PostToolUseFailure` | yes | `PostToolUse` only | working, tool finished |
+| `PermissionRequest` | yes | yes | waiting |
+| `Notification` (`permission_prompt`, `elicitation_dialog`, `agent_needs_input`) | documented | no | waiting |
+| `SubagentStart`, `SubagentStop` | yes | yes | sub-agent list; an unknown `SubagentStop` is ignored (compaction sends one) |
+| `Stop` | yes | yes | idle, or working if background tasks remain |
+| `StopFailure`, `Interrupt` | documented | `Interrupt` documented | idle |
+| `SessionEnd` | yes | yes | ended |
+
+- Session IDs survive resume and compaction in both. A fork gets a new ID.
+- Sub-agent tool events carry the parent's `session_id` plus their own `agent_id` in both.
+- Injected context reaches main agents and sub-agents in both, and a blocked stop is followed by one with `stop_hook_active: true`.
+- "Documented" events were not triggered in the live test and must be handled tolerantly.
 
 ### MCP tools (`/mcp`, stateless streamable HTTP)
 - **`plan_set`** `{goal, items:[{id?, text, status?}], reason?}`: creates or revises the plan.
@@ -63,12 +83,15 @@ The exact event-to-state table per harness comes out of a live hook test done be
   - **New plan** (no known IDs, or the current plan is finished): the old plan is archived with its history, and any unfinished items in it become `cancelled`.
 - **`plan_update`** `{updates:[{id, status?, text?, note?}], add?:[{text, after_id?}]}`: ticks or edits items.
 
+Models invent IDs such as `1` and `2` on their first call (seen in both harnesses). Unknown IDs in `plan_set` are ignored and the server assigns its own; in `plan_update` they are an error that lists the valid IDs.
+
 Replies are one line (`4/9 done`) plus any new IDs. No tool lists or reads other sessions. Goal, item text, note, item count and sessions per key all have limits.
 
 ### Identity and isolation
 A local `PreToolUse` hook, matching only our two tools, adds `session_id` and `agent_id` to the call and approves it. Without that, the first call would show a permission prompt, or be denied in headless runs. No other tool is ever approved this way.
 
-- **One identity path per harness**, chosen after the live hook test. If Codex can't rewrite the call, it uses the session and thread IDs in `_meta`, which also tell sub-agents apart. If Claude can't, the ID is injected at session start and passed by the model; sub-agents can then only be told not to use the tools.
+- **Same path in both harnesses:** the hook's rewritten input reaches the server in Claude Code and Codex, including the sub-agent's ID.
+- **Approval differs:** Claude Code accepts the hook's approval, also in headless runs. Codex ignores it and needs `default_tools_approval_mode = "approve"` for this MCP server, so the setup block sets it.
 - **Registration:** every hook event carries full identity and creates the session if it is missing, so a missed session start or a plugin installed mid-session heals itself.
 - The server rejects unknown sessions, and calls from sub-agents, so they can't overwrite the parent's plan.
 
@@ -77,7 +100,7 @@ Go instead of `sh` + `jq`: it is testable, shares types with the server, and nee
 
 - **Commands:** `configure` (saves URL and key to `~/.config/fleetwork/`, mode `0600`), `hook claude|codex`, `doctor`.
 - **Distribution:** Forgejo releases, built by GoReleaser for Linux and macOS (amd64, arm64) with `checksums.txt`. The Machines page flags clients older than the server.
-- **Privacy:** sends only an allowlist: event, IDs, cwd, project, branch, model, permission mode, tool **name**, notification type, sub-agent type. Never prompts, tool inputs or outputs, or messages.
+- **Privacy:** sends only an allowlist: event, IDs, cwd, project, branch, model, permission mode, tool **name**, notification type, sub-agent type, number of background tasks. Never prompts, tool inputs or outputs, or messages.
 - **Cost:** tool events that change nothing are limited to one per 10 s per session, with a local call count included. The client remembers the last state it sent, so anything that changes state goes out at once.
 - **Failure:** 2 s limit, always exits 0. After a failure, routine tool events pause for 60 s. State changes and the hook for our own tools are always sent.
 - **Checks:** `doctor` tests the connection, key, versions, hooks, and that the MCP server is named `fleetwork`, which the hooks depend on.
@@ -92,7 +115,7 @@ One plugin (`plugin/`) for both harnesses with the hooks and a short skill. Hook
 ### Enforcement
 - **Session start:** a short instruction (under 150 tokens): plan multi-step work, tick as you go, skip Q&A.
 - **Reminder:** once, after 8 tool calls by the main agent with no plan. Finishing a plan re-arms it for the next task. Not in plan mode, and sub-agent calls don't count.
-- **Stop:** blocked at most once per user turn, if items are `in_progress`. Not when `stop_hook_active` is set or sub-agents are running. The message says to set the item to `done` or `blocked` and then stop, not to continue working, so an agent that is asking you a question doesn't carry on without the answer.
+- **Stop:** blocked at most once per user turn, if items are `in_progress`. Not when `stop_hook_active` is set, or sub-agents or background tasks are running. The message says to set the item to `done` or `blocked` and then stop, not to continue working, so an agent that is asking you a question doesn't carry on without the answer.
 - **Sub-agents:** told at start not to use the plan tools.
 
 ### Web UI
@@ -100,7 +123,7 @@ One plugin (`plugin/`) for both harnesses with the hooks and a short skill. Hook
 - **Details:** current plan with per-item times, notes and struck-through cancelled items; earlier plans collapsed; sub-agents; timeline; copyable, shell-quoted resume command.
 - **Badges:** no plan, plan complete (work continues after the last item), stale (item in progress over 30 min), bulk-ticked (3+ items finished within 5 s).
 - **History:** ended sessions, deleted after `FW_RETENTION_DAYS` (default 30).
-- **Machines:** create, list and revoke keys; shows last use and client version. See below.
+- **Machines:** add a machine, replace or revoke its key; shows last use and client version. See below.
 - **Live updates:** WebSocket sends a snapshot, then changes; reconnects with backoff and shows connection status.
 - Agent text is always rendered as plain text.
 
@@ -119,6 +142,7 @@ After you create a key, the page shows it once with copyable blocks, filled in f
    [mcp_servers.fleetwork]
    url = "https://fw.domain.tld/mcp"
    http_headers = { "Authorization" = "Bearer YOUR_TOKEN" }
+   default_tools_approval_mode = "approve"
    ```
    followed by the plugin install commands and a note that Codex asks you to approve the hooks.
 
@@ -133,7 +157,7 @@ Only `Bearer` is accepted. It is what the MCP specification uses; `token` is a G
 - Origin checks on state-changing requests and the WebSocket. Logout or expiry closes open sockets.
 
 **Agents**
-- One random 256-bit key per machine, shown once (response marked `no-store`), managed on the Machines page. `fleetwork keys list|revoke` covers emergencies.
+- One random 256-bit key per machine, replaceable, shown once (response marked `no-store`), managed on the Machines page. `fleetwork keys list|revoke` covers emergencies.
 - Stored as SHA-256 with a lookup prefix. Argon2 is for guessable passwords; on random keys it would only slow every hook event.
 - The server looks keys up on every request without caching, so revocation is immediate, even from the command line.
 - Machine keys work only on `/mcp` and `/hooks`; UI cookies work only on `/api`. Size and rate limits apply per key.

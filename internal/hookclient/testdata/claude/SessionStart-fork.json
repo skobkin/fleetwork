@@ -1,0 +1,11 @@
+{
+  "session_id": "50585da1-c55b-4cc2-84cf-5890878da7e1",
+  "transcript_path": "/home/dev/.claude/projects/-home-dev-src-example/50585da1-c55b-4cc2-84cf-5890878da7e1.jsonl",
+  "cwd": "/home/dev/src/example",
+  "hook_event_name": "SessionStart",
+  "source": "fork",
+  "seconds_since_last_response": 10,
+  "context_tokens": 4572,
+  "prompt_cache_likely_expired": true,
+  "estimated_cache_write_usd": 0.0183
+}

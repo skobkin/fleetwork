@@ -1,0 +1,10 @@
+{
+  "session_id": "01a2bf1a-afd1-7023-a765-b3d78f5df8c4",
+  "turn_id": "01a2bf1a-b39b-7082-9219-ab763eb4fc67",
+  "transcript_path": "/home/dev/.codex/sessions/2026/12/29/rollout-2026-12-29T04-02-06-01a2bf1a-afd1-7023-a765-b3d78f5df8c4.jsonl",
+  "cwd": "/home/dev/src/example",
+  "hook_event_name": "UserPromptSubmit",
+  "model": "gpt-6.3-astra",
+  "permission_mode": "bypassPermissions",
+  "prompt": "SECRET-CONTENT must never be sent"
+}

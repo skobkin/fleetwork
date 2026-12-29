@@ -1,0 +1,19 @@
+{
+  "session_id": "01a2bf1a-afd2-7270-b10f-d86c9f22a980",
+  "turn_id": "01a2bf1a-b3cf-7891-9189-2c181cc5cb7e",
+  "transcript_path": "/home/dev/.codex/sessions/2026/12/29/rollout-2026-12-29T04-02-06-01a2bf1a-afd2-7270-b10f-d86c9f22a980.jsonl",
+  "cwd": "/home/dev/src/example",
+  "hook_event_name": "PreToolUse",
+  "model": "gpt-6.3-astra",
+  "permission_mode": "bypassPermissions",
+  "tool_name": "mcp__fleetwork__plan_set",
+  "tool_input": {
+    "goal": "hookapprove",
+    "items": [
+      {
+        "text": "one"
+      }
+    ]
+  },
+  "tool_use_id": "exec-21ff0734-a7d5-4828-815e-eea1fc731a11"
+}

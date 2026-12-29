@@ -1,0 +1,9 @@
+{
+  "session_id": "01a2bf1a-afd2-7270-b10f-d86c9f22a980",
+  "transcript_path": "/home/dev/.codex/sessions/2026/12/29/rollout-2026-12-29T04-02-06-01a2bf1a-afd2-7270-b10f-d86c9f22a980.jsonl",
+  "cwd": "/home/dev/src/example",
+  "hook_event_name": "SessionStart",
+  "model": "gpt-6.3-astra",
+  "permission_mode": "bypassPermissions",
+  "source": "resume"
+}

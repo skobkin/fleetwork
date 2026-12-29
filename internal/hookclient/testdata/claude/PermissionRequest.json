@@ -1,0 +1,33 @@
+{
+  "session_id": "a4f0cfc0-6321-484f-a8ca-c2e608248da5",
+  "transcript_path": "/home/dev/.claude/projects/-home-dev-src-example/a4f0cfc0-6321-484f-a8ca-c2e608248da5.jsonl",
+  "cwd": "/home/dev/src/example",
+  "prompt_id": "3249e456-0bf6-4b8c-b85c-3bc3a4139f0b",
+  "permission_mode": "default",
+  "effort": {
+    "level": "medium"
+  },
+  "model": "claude-sonnet-5-6",
+  "context_window": {
+    "context_window_size": 1000000
+  },
+  "hook_event_name": "PermissionRequest",
+  "tool_name": "Bash",
+  "tool_input": {
+    "command": "touch b.txt && echo made"
+  },
+  "permission_suggestions": [
+    {
+      "type": "addDirectories",
+      "directories": [
+        "/home/dev/src/example"
+      ],
+      "destination": "session"
+    },
+    {
+      "type": "setMode",
+      "mode": "acceptEdits",
+      "destination": "session"
+    }
+  ]
+}

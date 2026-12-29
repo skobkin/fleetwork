@@ -1,0 +1,31 @@
+{
+  "session_id": "270ef77e-4bec-4472-b01a-6d1e0cc02fa9",
+  "transcript_path": "/home/dev/.claude/projects/-home-dev-src-example/270ef77e-4bec-4472-b01a-6d1e0cc02fa9.jsonl",
+  "cwd": "/home/dev/src/example",
+  "prompt_id": "c130e249-1857-4018-8414-3b86dd287e63",
+  "permission_mode": "default",
+  "agent_id": "a77a1e47a52455ce5",
+  "agent_type": "general-purpose",
+  "effort": {
+    "level": "medium"
+  },
+  "model": "claude-sonnet-5-6",
+  "context_window": {
+    "context_window_size": 1000000
+  },
+  "hook_event_name": "PreToolUse",
+  "tool_name": "mcp__fleetwork__plan_update",
+  "tool_input": {
+    "updates": [
+      {
+        "id": "1",
+        "status": "done"
+      }
+    ]
+  },
+  "tool_use_id": "toolu_01AzJHYV9KgWRYryWtLw1tnu",
+  "mcp_server": {
+    "name": "fleetwork",
+    "source": "dynamic"
+  }
+}

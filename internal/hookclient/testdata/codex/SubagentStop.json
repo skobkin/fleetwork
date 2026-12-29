@@ -1,0 +1,14 @@
+{
+  "session_id": "01a2bf1a-afd1-7023-a765-b3d78f5df8c4",
+  "turn_id": "01a2bf1a-f27f-70d1-a60b-01f0ce34a34c",
+  "transcript_path": "/home/dev/.codex/sessions/2026/12/29/rollout-2026-12-29T04-02-06-01a2bf1a-afd1-7023-a765-b3d78f5df8c4.jsonl",
+  "agent_transcript_path": "/home/dev/.codex/sessions/2026/12/29/rollout-2026-12-29T04-02-23-01a2bf1a-f260-7b71-895c-0316c9d918e9.jsonl",
+  "cwd": "/home/dev/src/example",
+  "hook_event_name": "SubagentStop",
+  "model": "gpt-6.3-astra",
+  "permission_mode": "bypassPermissions",
+  "stop_hook_active": false,
+  "agent_id": "01a2bf1a-f260-7b71-895c-0316c9d918e9",
+  "agent_type": "default",
+  "last_assistant_message": "SECRET-CONTENT must never be sent"
+}

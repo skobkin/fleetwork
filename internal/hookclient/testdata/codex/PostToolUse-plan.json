@@ -1,0 +1,34 @@
+{
+  "session_id": "01a2bf1a-afd1-7023-a765-b3d78f5df8c4",
+  "turn_id": "01a2bf1a-b39b-7082-9219-ab763eb4fc67",
+  "transcript_path": "/home/dev/.codex/sessions/2026/12/29/rollout-2026-12-29T04-02-06-01a2bf1a-afd1-7023-a765-b3d78f5df8c4.jsonl",
+  "cwd": "/home/dev/src/example",
+  "hook_event_name": "PostToolUse",
+  "model": "gpt-6.3-astra",
+  "permission_mode": "bypassPermissions",
+  "tool_name": "mcp__fleetwork__plan_set",
+  "tool_input": {
+    "goal": "spike",
+    "items": [
+      {
+        "id": "1",
+        "text": "one"
+      },
+      {
+        "id": "2",
+        "text": "two"
+      }
+    ],
+    "_session": "01a2bf1a-afd1-7023-a765-b3d78f5df8c4",
+    "_agent": null
+  },
+  "tool_response": {
+    "content": [
+      {
+        "type": "text",
+        "text": "ok, ids 1,2,3"
+      }
+    ]
+  },
+  "tool_use_id": "exec-cc7ffd32-9ed1-469a-90fe-208b00090f69"
+}

@@ -1,0 +1,19 @@
+{
+  "session_id": "270ef77e-4bec-4472-b01a-6d1e0cc02fa9",
+  "transcript_path": "/home/dev/.claude/projects/-home-dev-src-example/270ef77e-4bec-4472-b01a-6d1e0cc02fa9.jsonl",
+  "cwd": "/home/dev/src/example",
+  "prompt_id": "c130e249-1857-4018-8414-3b86dd287e63",
+  "permission_mode": "default",
+  "effort": {
+    "level": "medium"
+  },
+  "model": "claude-sonnet-5-6",
+  "context_window": {
+    "context_window_size": 1000000
+  },
+  "hook_event_name": "Stop",
+  "stop_hook_active": false,
+  "last_assistant_message": "SECRET-CONTENT must never be sent",
+  "background_tasks": [],
+  "session_crons": []
+}
