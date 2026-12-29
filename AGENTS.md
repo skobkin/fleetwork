@@ -33,7 +33,8 @@ npm ci && npm run lint && npm run typecheck && npm run test && npm run build
 - Settings are `FW_` environment variables only. A new one goes into
   `internal/config` and the table in README.md.
 - Secrets never appear in logs or errors.
-- `fleetwork-client` uses only the standard library and `internal/hookproto`.
+- `fleetwork-client` uses only the standard library, `internal/hookproto` and, to
+  update itself, `github.com/skobkin/go4updates`.
 - No prompt text, tool input or output, or agent message leaves the client. Of a
   prompt only its ID, a slash command's name and whether it is a background
   report are sent; of agents, their IDs and types.
@@ -42,6 +43,10 @@ npm ci && npm run lint && npm run typecheck && npm run test && npm run build
   frontend and client tests read.
 - The setup commands exist in `web/src/lib/setup.ts`, README.md and, for file
   names, `.goreleaser.yaml`. Change them together.
+- Installed clients update themselves and rely on the release address, the names
+  of the client archive, the file in it and `checksums.txt`, and on
+  `fleetwork-client version` printing only the version. If one of these changes,
+  they can't update any more.
 - English comments, Conventional Commits.
 - Update UPGRADE.md in the same PR as any breaking change: a required client or
   plugin update, a changed setting or API, a manual step, or a database an older

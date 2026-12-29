@@ -197,7 +197,8 @@ version or newer. Take the archive for your system into an empty folder. It is
 `darwin` (macOS) and `<arch>` is `amd64` or `arm64`.
 
 The git host has a bot check that may refuse `curl` downloads of release files.
-If that happens, download them in a browser.
+If that happens, download them in a browser. The client's own updates get
+through.
 
 <details>
 <summary>Check the download first (optional)</summary>
@@ -334,12 +335,37 @@ is reported. Codex asks again after a plugin update changes them, so check
 
 ## Updating
 
-Update the server first, then each machine. The Machines page flags clients older
-than the server. Read [UPGRADE.md](UPGRADE.md) first: it lists what a new version
-asks of you.
+Update the server first; the clients follow by themselves. The Machines page flags
+clients older than the server. Read [UPGRADE.md](UPGRADE.md) first: it lists what
+a new version asks of you.
 
-**Client:** download the new archive into an empty folder, check it if you like
-([as above](#the-client)), and run there:
+**Client:** from 0.2.0 on, a client older than the server updates itself to the
+server's version in the background, the next time an agent works on that machine.
+It never goes back to an older version. The agent doesn't wait and isn't told.
+After a failure it tries again an hour later, and from the third failure in a row
+once a day.
+
+To update at once, or to see why it doesn't work:
+
+```sh
+~/.local/bin/fleetwork-client update
+```
+
+To turn automatic updates off on a machine (`on` turns them on again):
+
+```sh
+~/.local/bin/fleetwork-client configure --auto-update off
+```
+
+The download comes from this repository's releases and must match `checksums.txt`.
+The new client is started once as a test and only then takes the old one's place,
+so a failed update leaves the old one working. The client must be able to write
+to its own directory. Builds without a plain version such as `0.2.0` are left
+alone.
+
+A client older than 0.2.0 can't do this. Update it by hand: download the new
+archive into an empty folder, check it if you like ([as above](#the-client)), and
+run there:
 
 ```sh
 tar -xzf fleetwork-client_*.tar.gz -C ~/.local/bin fleetwork-client
@@ -419,11 +445,12 @@ Start on the machine that isn't showing up:
 ```
 
 It checks the configuration, the connection, the key, the versions, the plugin,
-the hooks and the MCP server of both harnesses, and never prints the key. Lines
-marked `FAIL` say what to do. Lines marked `warn` point at a risk: a file with
-the key that others can read, or a server named `fleetwork` that a repository
-seems to bring along (`.mcp.json` or `.codex/config.toml`, looked for from the
-directory you run it in up to the repository's root).
+the hooks and the MCP server of both harnesses, and never prints the key. It also
+says whether automatic updates are on and why the last one failed. Lines marked
+`FAIL` say what to do. Lines marked `warn` point at the failed update or at a
+risk: a file with the key that others can read, or a server named `fleetwork`
+that a repository seems to bring along (`.mcp.json` or `.codex/config.toml`,
+looked for from the directory you run it in up to the repository's root).
 
 Don't use a `fleetwork` server that a repository brings along. In Claude Code the
 hooks leave one from `.mcp.json` or an agent file alone, so Claude asks you
@@ -437,6 +464,7 @@ So a machine that shows nothing is the usual sign of a problem.
 | No card for a session | Run `doctor`. In Codex, approve the hooks in `/hooks`. Restart the session after installing. |
 | Cards appear, but never a plan | The MCP server must be named `fleetwork` and have the current key. Agents are asked to skip plans for questions and trivial edits. |
 | Codex asks before every plan update | Add `default_tools_approval_mode = "approve"` to `[mcp_servers.fleetwork]`. |
+| A client stays older than the server | Run `fleetwork-client update` there; it names the reason. |
 | Updates lag after the server was down | After a failure the client holds back routine tool events for 60 seconds. |
 | Sign-in or changes are refused with "the origin is not allowed" | Open the interface at exactly `FW_PUBLIC_URL`. |
 | The container doesn't start | `docker compose logs fleetwork` names the variable at fault. |
@@ -457,6 +485,11 @@ notes and the reason for a revision.
 
 The client never sends your prompts, tool input or output, or the agent's
 messages.
+
+To update itself, the client downloads two files from `git.skobk.in`. That host
+sees the machine's address and the version asked for, but not your server's
+address or the key. With automatic updates off, this happens only when you run
+`fleetwork-client update`.
 
 In the other direction the server can add short texts to the agent's context: an
 instruction to keep a plan, one reminder, a note with your next prompt after a
@@ -500,7 +533,9 @@ one line. Hooks that only report activity add nothing.
   that can read the key can write into another session on the same machine, and
   that text can reach the other agent's context.
 - Releases aren't signed. The checksums come from the same host as the files, so
-  they catch a damaged download, not a tampered release.
+  they catch a damaged download, not a tampered release. This matters more with
+  automatic updates: whoever controls that host or this repository can run code
+  on your machines. Turn them off if that is too much trust.
 
 ## Licence
 

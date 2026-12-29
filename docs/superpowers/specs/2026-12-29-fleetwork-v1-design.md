@@ -113,10 +113,14 @@ A local `PreToolUse` hook, matching only our two tools, adds `session_id` and `a
 - The server rejects unknown sessions, and calls from sub-agents, so they can't overwrite the parent's plan.
 
 ### Hook client: `fleetwork-client` (Go)
-Go instead of `sh` + `jq`: it is testable, shares types with the server, and needs nothing else installed. It uses only the standard library, to start fast.
+Go instead of `sh` + `jq`: it is testable, shares types with the server, and needs nothing else installed. It uses only the standard library, to start fast, and `go4updates` to update itself.
 
-- **Commands:** `configure` (saves URL and key to `~/.config/fleetwork/`, mode `0600`), `hook claude|codex`, `doctor`.
+- **Commands:** `configure` (saves URL and key to `~/.config/fleetwork/`, mode `0600`), `hook claude|codex`, `doctor`, `update`, `version`.
 - **Distribution:** Forgejo releases, built by GoReleaser for Linux and macOS (amd64, arm64) with `checksums.txt`. The Machines page flags clients older than the server.
+- **Updates:** every hook reply names the server's version. A client that is older starts an update to exactly that version, detached from the hook, so updating the server is what rolls out clients. It never downgrades, leaves development builds alone, and can be switched off per machine. The agent is not involved: a note would cost context and teach it to install software on a server's word.
+  - The download is checked against `checksums.txt`, written beside the client and started once with `version`; only then is it renamed over the client. A failed or killed update leaves the old one working, so there is nothing to roll back.
+  - A lock on the client's directory keeps updates apart. A state file holds back the next attempt for an hour, or a day after three failures in a row, and keeps the reason for `doctor`, in the client's own words: messages of the remote host could reach an agent.
+  - The release address is fixed at build time. The machine key never goes there. Releases are not signed.
 - **Privacy:** sends only an allowlist: event, IDs, cwd, project, branch, model, permission mode, tool-use ID, tool **name**, notification type, sub-agent type, number of background tasks, prompt ID, slash command name, the IDs of background and spawned agents, and flags saying that a prompt is a background report, that the list of agents is complete and that a spawned agent runs in the background. Never prompts, command arguments, tool inputs or outputs, or messages.
 - **Cost:** every tool start and finish is sent, with its ID so parallel tools are tracked separately. Starts run in the background and don't delay the agent; a finish waits for the reply, because it can carry the reminder.
 - **Failure:** 2 s limit, always exits 0. After a failure, routine tool events pause for 60 s. State changes and the hook for our own tools are always sent.
@@ -216,7 +220,7 @@ Go server binary with an embedded Preact + Zustand frontend, `modernc.org/sqlite
 
 ```
 cmd/fleetwork/               serve, keys list|revoke, hash-password
-cmd/fleetwork-client/        configure, hook, doctor
+cmd/fleetwork-client/        configure, hook, doctor, update, version
 internal/config, domain/     settings; state machine, plan diff, badges
 internal/hookproto/          types shared by client and server
 internal/hookclient/         allowlist, throttling, failure handling

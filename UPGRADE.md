@@ -10,7 +10,8 @@ themselves are in [README.md](README.md#updating).
 1. Back up the database. Version 0.2.0 changes it, and 0.1.x can't open it
    afterwards: going back needs a backup from before the update.
 2. Update the server first.
-3. Update the client and the plugin on each machine. Both are optional.
+3. Update the client and the plugin on each machine. Both are optional. This is
+   the last client update by hand: from 0.2.0 on, the client follows the server.
 4. Reload open browser tabs once. From 0.2.0 on, the page itself offers to
    reload after an update.
 
@@ -21,7 +22,8 @@ A 0.1.x client keeps working, but:
 - command names aren't shown;
 - background agents' reports count as your prompts, so a finished plan is shown
   as a previous one too early;
-- background agents whose end got lost can stay listed for 30 minutes.
+- background agents whose end got lost can stay listed for 30 minutes;
+- it doesn't update itself.
 
 The plugin may update itself before you update anything else. That is safe: the
 hooks never block an agent. Until the server is updated, the turn of a slash
@@ -29,6 +31,9 @@ command may appear only with its first tool call.
 
 ### Behaviour changes
 
+- The client updates itself to the server's version, downloading from
+  `git.skobk.in`. If you don't want that, run
+  `fleetwork-client configure --auto-update off` on the machine.
 - Both plan tools are marked read-only, so Claude Code runs them in plan mode
   without asking. They write only to your dashboard.
 - Agents are reminded and told about a finished plan in plan mode too.
@@ -40,6 +45,7 @@ command may appear only with its first tool call.
 
 ### API changes
 
+- The reply to a hook event names the server's version in `server_version`.
 - A session has `items`, which replaces `item_texts` and `current_item`.
 - `unconfirmed` now comes with the state `quiet`, not `working`.
 - The badges `plan_complete` and `stale` are gone; `left_in_progress` is new.
