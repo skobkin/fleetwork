@@ -33,7 +33,7 @@ Findings that shaped the design:
 ### Model
 The **session** is the main entity; plans are an optional part of it. SQLite tables: `machines`, `sessions`, `plans`, `items`, `subagents`, `events` (append-only, feeds the timeline), `ui_sessions`.
 
-- **Session:** machine, harness, harness session ID, cwd, project, branch, model, state, timestamps. Unique per machine + harness + harness session ID, so one key can never touch or claim another machine's session.
+- **Session:** machine, harness, harness session ID, cwd, project, branch, model, state, timestamps. Unique per machine + harness + harness session ID, so one key can never touch or claim another machine's session. The cwd is where the session was started or last resumed, not where the agent has moved since, because the resume command goes there.
 - **Machine:** name and its current key (lookup prefix and hash). A machine outlives its key: replacing a leaked key keeps its sessions, plans and history. Revoking the key ends the machine's open sessions; history stays until retention removes it.
 - **Plan:** goal, reason, status (current or archived), timestamps. A session can have several over time; one is current.
 - **Item:** server-assigned ID such as `p1.3` (plan 1, item 3; unique within the session), text, status (`pending`, `in_progress`, `blocked`, `done`, `cancelled`), note, timestamps for creation, start, finish and last change.

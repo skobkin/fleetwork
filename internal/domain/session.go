@@ -478,8 +478,13 @@ func isPlanTool(name string) bool {
 	return name == hookproto.ToolPlanSet || name == hookproto.ToolPlanUpdate
 }
 
+// identify takes over what the main agent's event says about the session. The
+// directory is the one the session was started or resumed in: resuming it means
+// going back there, and the agent may since have moved, even into a worktree that
+// is deleted later.
 func (s *Session) identify(e hookproto.Event) {
-	if e.CWD != "" {
+	started := e.Event == hookproto.EventSessionStart && e.Source != "compact"
+	if e.CWD != "" && (started || s.CWD == "") {
 		s.CWD = e.CWD
 	}
 	if e.Project != "" {

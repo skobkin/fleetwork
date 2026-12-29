@@ -653,6 +653,22 @@ func TestEventWithoutAProject(t *testing.T) {
 	}
 }
 
+// The resume command goes to the session's directory, so an agent that changes
+// its own must not take it along.
+func TestDirectoryIsWhereTheSessionStarted(t *testing.T) {
+	moved := func(dir string) opt { return func(e *hookproto.Event) { e.CWD = dir } }
+	r := in(t, StateWorking)
+	r.apply(hookproto.EventPostToolUse, tool("Bash"), moved("/src/x/.claude/worktrees/w"))
+	r.apply(hookproto.EventSessionStart, source("compact"), moved("/src/x/web"))
+	if r.s.CWD != "/src/x" {
+		t.Errorf("after the agent moved: %q", r.s.CWD)
+	}
+	r.apply(hookproto.EventSessionStart, source("resume"), moved("/src/y"))
+	if r.s.CWD != "/src/y" {
+		t.Errorf("after a resume elsewhere: %q", r.s.CWD)
+	}
+}
+
 // The hooks of a closing session run side by side, so a sub-agent's end may
 // carry a later time than the session's. It says nothing about the session.
 func TestSubagentStopDoesNotReopen(t *testing.T) {
