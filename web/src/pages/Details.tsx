@@ -17,50 +17,81 @@ import { useFleet } from '../stores/fleet'
 // A busy agent reports several times a second.
 const refetchAfter = 1000
 
-/** Loads the session, and again after the live data about it changes. */
-function useDetail(id: number): { detail: Detail | null; error: string } {
+interface Loaded {
+  detail: Detail | null
+  error: string
+  /** The server has no such session, so trying again is no use. */
+  gone: boolean
+}
+
+/**
+ * Loads the session, and again after the live data about it changes. There is
+ * one request at a time: replacing a slow one with a newer one could leave the
+ * page without any answer for as long as the session is busy.
+ */
+function useDetail(id: number): Loaded & { retry: () => void } {
   const live = useFleet((s) => s.sessions[id])
-  const [result, setResult] = useState<{ detail: Detail | null; error: string }>({ detail: null, error: '' })
-  const [version, setVersion] = useState(0)
-  const timer = useRef<ReturnType<typeof setTimeout>>(undefined)
+  const [result, setResult] = useState<Loaded>({ detail: null, error: '', gone: false })
+  const loader = useRef({ now: (): void => {}, soon: (): void => {} })
   const seen = useRef<Summary | undefined>(live)
-  const latest = useRef(0)
 
   useEffect(() => {
-    if (seen.current === live) {
-      return
-    }
-    seen.current = live
-    timer.current ??= setTimeout(() => {
-      timer.current = undefined
-      setVersion((v) => v + 1)
-    }, refetchAfter)
-  }, [live])
-  useEffect(() => () => clearTimeout(timer.current), [])
-
-  useEffect(() => {
-    const request = ++latest.current
-    api.session(id).then(
-      (detail) => {
-        if (request === latest.current) {
-          setResult({ detail, error: '' })
-        }
-      },
-      (e: unknown) => {
-        if (request !== latest.current) {
-          return
-        }
-        const gone = e instanceof ApiError && e.status === 404
-        setResult((old) =>
-          gone
-            ? { detail: null, error: 'This session no longer exists. The retention limit may have removed it.' }
-            : { detail: old.detail, error: e instanceof Error ? e.message : 'Loading failed.' }
-        )
+    let busy = false
+    let changed = false
+    let left = false
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const load = async (): Promise<void> => {
+      clearTimeout(timer)
+      timer = undefined
+      if (busy) {
+        return
       }
-    )
-  }, [id, version])
+      busy = true
+      try {
+        const detail = await api.session(id)
+        if (!left) {
+          setResult({ detail, error: '', gone: false })
+        }
+      } catch (e) {
+        if (!left) {
+          const gone = e instanceof ApiError && e.status === 404
+          setResult((old) =>
+            gone
+              ? { detail: null, error: 'This session no longer exists. The retention limit may have removed it.', gone }
+              : { detail: old.detail, error: e instanceof Error ? e.message : 'Loading failed.', gone }
+          )
+        }
+      }
+      busy = false
+      if (changed && !left) {
+        changed = false
+        soon()
+      }
+    }
+    const soon = (): void => {
+      if (busy) {
+        changed = true
+      } else {
+        timer ??= setTimeout(() => void load(), refetchAfter)
+      }
+    }
+    loader.current = { now: () => void load(), soon }
+    void load()
 
-  return result
+    return () => {
+      left = true
+      clearTimeout(timer)
+    }
+  }, [id])
+
+  useEffect(() => {
+    if (seen.current !== live) {
+      seen.current = live
+      loader.current.soon()
+    }
+  }, [live])
+
+  return { ...result, retry: () => loader.current.now() }
 }
 
 const statusWords: Record<ItemStatus, string> = {
@@ -132,12 +163,22 @@ function Subagents({ agents, now }: { agents: Subagent[]; now: number }) {
 }
 
 export function Details({ id }: { id: number }) {
-  const { detail, error } = useDetail(id)
+  const { detail, error, gone, retry } = useDetail(id)
   const live = useFleet((s) => s.sessions[id])
   const now = useNow()
 
+  const failed = error && (
+    <p class="error" role="alert">
+      <span>{error}</span>{' '}
+      {!gone && (
+        <button type="button" class="link" onClick={retry}>
+          Try again
+        </button>
+      )}
+    </p>
+  )
   if (!detail) {
-    return <p class="empty">{error || 'Loading the session.'}</p>
+    return failed || <p class="empty">Loading the session.</p>
   }
   // The live data is newer than what was fetched.
   const s: Summary = live ?? detail
@@ -147,11 +188,7 @@ export function Details({ id }: { id: number }) {
 
   return (
     <article class="details" data-kind={describeStatus(s, now).kind}>
-      {error && (
-        <p class="error" role="alert">
-          {error}
-        </p>
-      )}
+      {failed}
       <StateTag status={describeStatus(s, now)} />
       <h1>
         <bdi>{s.goal ?? s.project}</bdi>

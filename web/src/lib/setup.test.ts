@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { claudeMcp, claudePlugin, clientCommands, codexPlugin, codexToml, releaseURL } from './setup'
+import { claudeMcp, claudePlugin, claudeReplace, clientCommands, codexPlugin, codexRemove, codexToml, releaseURL } from './setup'
 
 const url = 'https://fw.domain.tld'
 
@@ -37,10 +37,18 @@ describe('setup blocks', () => {
     expect(releaseURL('dev')).toBe('https://git.skobk.in/skobkin/fleetwork/releases')
   })
 
-  it('checks the download before configuring the client', () => {
-    const text = clientCommands(url, 'fw_k')
-    expect(text.indexOf('sha256sum --check')).toBeGreaterThan(-1)
-    expect(text).toContain('fleetwork-client configure --url https://fw.domain.tld --key fw_k')
-    expect(text.indexOf('sha256sum')).toBeLessThan(text.indexOf('configure'))
+  it('removes the server first when a key is replaced', () => {
+    expect(claudeReplace(url, 'fw_new')).toBe(`claude mcp remove --scope user fleetwork\n${claudeMcp(url, 'fw_new')}`)
+    expect(codexRemove).toBe('codex mcp remove fleetwork')
+  })
+
+  it('installs nothing when the checksum does not match', () => {
+    const tail = [
+      'mkdir -p ~/.local/bin &&',
+      'tar -xzf fleetwork-client_*.tar.gz -C ~/.local/bin fleetwork-client &&',
+      '~/.local/bin/fleetwork-client configure --url https://fw.domain.tld --key fw_k'
+    ]
+    expect(clientCommands(url, 'fw_k', 'linux')).toBe(['sha256sum --check --ignore-missing checksums.txt &&', ...tail].join('\n'))
+    expect(clientCommands(url, 'fw_k', 'macos')).toBe(['shasum -a 256 --check --ignore-missing checksums.txt &&', ...tail].join('\n'))
   })
 })

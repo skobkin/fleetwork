@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'preact/hooks'
+import { useEffect, useRef, useState } from 'preact/hooks'
 
 import { Link } from './components/Link'
 import { usePath } from './lib/router'
@@ -33,6 +33,28 @@ function Page({ path }: { path: string }) {
 }
 
 const connectionWords = { live: 'Live', connecting: 'Connecting', offline: 'Offline' }
+
+/** Says when the connection is lost and when it is back, and nothing else. */
+function ConnectionAnnouncement() {
+  const status = useFleet((s) => s.status)
+  const [text, setText] = useState('')
+  const lost = useRef(false)
+  useEffect(() => {
+    if (status === 'offline') {
+      lost.current = true
+      setText('Connection lost')
+    } else if (status === 'live' && lost.current) {
+      lost.current = false
+      setText('Connection restored')
+    }
+  }, [status])
+
+  return (
+    <span class="visually-hidden" role="status" data-testid="connection-announcement">
+      {text}
+    </span>
+  )
+}
 
 function Shell() {
   const path = usePath()
@@ -74,7 +96,7 @@ function Shell() {
           {tab('/machines', 'Machines')}
           <a href="/api/">API</a>
         </nav>
-        <span class="connection" data-status={status} role="status">
+        <span class="connection" data-status={status}>
           {connectionWords[status]}
         </span>
         <label>
@@ -95,6 +117,7 @@ function Shell() {
           Sign out
         </button>
       </header>
+      <ConnectionAnnouncement />
       <main id="content">
         {signOutFailed && (
           <p class="error" role="alert">

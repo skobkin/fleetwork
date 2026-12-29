@@ -17,8 +17,8 @@ export interface Arranged {
   minor: Summary[]
 }
 
-/** Scripted or trivial runs: no plan and only a few tool calls. */
-export const isMinor = (s: Summary): boolean => s.goal === null && s.tool_calls < 8
+/** Scripted or trivial runs: no plan, only a few tool calls, nothing asked. */
+export const isMinor = (s: Summary): boolean => s.state !== 'waiting' && s.goal === null && s.tool_calls < 8
 
 function groupOf(s: Summary, by: GroupBy): { key: string; label: string } {
   switch (by) {

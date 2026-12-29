@@ -200,7 +200,7 @@ export function Overview() {
         </section>
       ))}
       {minor.length > 0 && (
-        <details class="minor">
+        <details class="minor" open={prefs.state !== ''}>
           <summary>Quick runs without a plan ({minor.length})</summary>
           <Rows sessions={minor} now={now} />
         </details>

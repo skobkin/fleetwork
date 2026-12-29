@@ -15,6 +15,7 @@ import { session } from './test/fixtures'
 import { FakeSocket } from './test/socket'
 
 const hostile = '<img src=x onerror=alert(1)>'
+const at = (): string => new Date().toISOString()
 
 type Reply = [number, unknown]
 let replies: Record<string, () => Reply>
@@ -148,10 +149,40 @@ describe('overview', () => {
     await open('/', [recent()])
     fireEvent.change(screen.getByLabelText('Group by'), { target: { value: 'machine' } })
     cleanup()
-    await open('/', [recent()])
-    expect(screen.getByLabelText<HTMLSelectElement>('Group by').value).toBe('machine')
+
+    // New modules have new stores, which know only what was saved.
+    vi.resetModules()
+    const reloaded = await import('./App')
+    FakeSocket.all = []
+    render(<reloaded.App />)
+    await waitFor(() => expect(FakeSocket.all.length).toBeGreaterThan(0))
+    await act(() => FakeSocket.last.send({ type: 'snapshot', server_time: new Date().toISOString(), sessions: [recent()] }))
+    expect((await screen.findByLabelText<HTMLSelectElement>('Group by')).value).toBe('machine')
     expect(screen.getByRole('heading', { name: 'dev-vm' })).toBeTruthy()
-    expect(localStorage.getItem('fleetwork.prefs')).toContain('"group":"machine"')
+  })
+
+  it('opens the quick runs while a state filter is on', async () => {
+    await open('/', [recent({ goal: null, tool_calls: 2, project: 'scripted', state: 'idle' })])
+    const quick = (): HTMLDetailsElement => screen.getByText('Quick runs without a plan (1)').closest('details')!
+    expect(quick().open).toBe(false)
+    fireEvent.click(screen.getByRole('button', { name: /Idle/ }))
+    expect(quick().open).toBe(true)
+  })
+
+  it('announces only the loss and the return of the connection', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    await open('/', [recent()])
+    const announced = screen.getByTestId('connection-announcement')
+    expect(announced.textContent).toBe('')
+    await act(() => FakeSocket.last.drop())
+    expect(announced.textContent).toBe('Connection lost')
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(2000)
+    })
+    expect(announced.textContent).toBe('Connection lost')
+    await act(() => FakeSocket.last.send({ type: 'snapshot', server_time: new Date().toISOString(), sessions: [] }))
+    expect(announced.textContent).toBe('Connection restored')
+    expect(document.querySelectorAll('header [role="status"]')).toHaveLength(0)
   })
 })
 
@@ -174,6 +205,49 @@ describe('details', () => {
     replies['GET /api/v1/sessions/7'] = () => [200, { ...reply, harness_session_id: 'a b' }]
     await open('/sessions/7')
     await screen.findByText(/No resume command/)
+  })
+
+  it('asks once at a time, and once more after changes', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    const pending: ((r: Response) => void)[] = []
+    const plain = fetch
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((url: string, init?: RequestInit) =>
+        url === '/api/v1/sessions/7' ? new Promise<Response>((done) => pending.push(done)) : plain(url, init)
+      )
+    )
+    await open('/sessions/7', [recent({ id: 7 })])
+    // Updates keep arriving while the first answer is on its way.
+    for (let i = 0; i < 3; i++) {
+      await act(() => FakeSocket.last.send({ type: 'session', server_time: at(), session: recent({ id: 7, tool_calls: i }) }))
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(1500)
+      })
+    }
+    expect(pending).toHaveLength(1)
+
+    await act(async () => {
+      pending[0]!(new Response(JSON.stringify(reply)))
+      await vi.advanceTimersByTimeAsync(1500)
+    })
+    expect(screen.getByText('Step 2')).toBeTruthy()
+    expect(pending).toHaveLength(2)
+    await act(async () => {
+      pending[1]!(new Response(JSON.stringify(reply)))
+      await vi.advanceTimersByTimeAsync(5000)
+    })
+    expect(pending).toHaveLength(2)
+  })
+
+  it('offers to try again after a failed load', async () => {
+    let fail = true
+    replies['GET /api/v1/sessions/7'] = () => (fail ? [500, { detail: 'database is busy' }] : [200, reply])
+    await open('/sessions/7')
+    await screen.findByText('database is busy')
+    fail = false
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }))
+    await screen.findByText('Step 2')
   })
 
   it('says when the session is gone', async () => {
@@ -217,6 +291,56 @@ describe('machines', () => {
     await screen.findByLabelText('Machine name')
     expect(document.body.textContent).not.toContain(machineKey.key)
     expect(JSON.stringify({ ...localStorage })).not.toContain(machineKey.key)
+  })
+
+  it('gives other commands when a key is replaced', async () => {
+    replies['POST /api/v1/machines/2/key'] = () => [200, machineKey]
+    await open('/machines')
+    const row = (await screen.findByRole('heading', { name: 'dev-vm' })).closest('li')!
+    fireEvent.click(within(row).getByRole('button', { name: 'Replace key' }))
+    const confirm = within(row).getByRole('button', { name: 'Yes, replace' })
+    await waitFor(() => expect(document.activeElement).toBe(confirm))
+    fireEvent.click(confirm)
+
+    const heading = await screen.findByRole('heading', { name: 'Key for dev-vm' })
+    await waitFor(() => expect(document.activeElement).toBe(heading))
+    expect(screen.getByTestId('key-announcement').textContent).toBe('New key for dev-vm is shown below.')
+    const text = document.body.textContent
+    expect(text).toContain('claude mcp remove --scope user fleetwork\nclaude mcp add')
+    expect(text).toContain('codex mcp remove fleetwork')
+    expect(text).not.toContain('plugin')
+    expect(text).toContain('shasum -a 256')
+  })
+
+  it('moves focus to the confirm button before revoking', async () => {
+    await open('/machines')
+    const row = (await screen.findByRole('heading', { name: 'dev-vm' })).closest('li')!
+    fireEvent.click(within(row).getByRole('button', { name: 'Revoke key' }))
+    await waitFor(() => expect(document.activeElement).toBe(within(row).getByRole('button', { name: 'Yes, revoke' })))
+  })
+
+  it('creates a key only once on a double click', async () => {
+    replies['POST /api/v1/machines/3/key'] = () => [200, machineKey]
+    await open('/machines')
+    const row = (await screen.findByRole('heading', { name: 'old laptop' })).closest('li')!
+    const button = within(row).getByRole<HTMLButtonElement>('button', { name: 'Create new key' })
+    // Both clicks come before the page is drawn again.
+    button.click()
+    button.click()
+    await screen.findByText(machineKey.key)
+    expect(calls.filter((c) => c === 'POST /api/v1/machines/3/key')).toHaveLength(1)
+  })
+
+  it('adds a machine only once, and disables the buttons meanwhile', async () => {
+    await open('/machines')
+    fireEvent.input(await screen.findByLabelText('Machine name'), { target: { value: 'dev-vm' } })
+    const add = screen.getByRole<HTMLButtonElement>('button', { name: 'Add machine' })
+    const form = add.closest('form')!
+    fireEvent.submit(form)
+    fireEvent.submit(form)
+    await waitFor(() => expect(add.disabled).toBe(true))
+    await screen.findByText(machineKey.key)
+    expect(calls.filter((c) => c === 'POST /api/v1/machines')).toHaveLength(1)
   })
 
   it('asks before it revokes a key', async () => {

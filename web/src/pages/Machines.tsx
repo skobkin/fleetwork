@@ -1,8 +1,8 @@
-import { useCallback, useEffect, useState } from 'preact/hooks'
+import { useCallback, useEffect, useRef, useState } from 'preact/hooks'
 
 import { api } from '../api/client'
 import type { Machine, MachineKey } from '../api/types'
-import { KeySetup } from '../components/KeySetup'
+import { KeySetup, type CreatedKey } from '../components/KeySetup'
 import { ago, stamp } from '../lib/time'
 import { useNow } from '../lib/useNow'
 import { useFleet } from '../stores/fleet'
@@ -11,13 +11,16 @@ import { useAuth } from '../stores/session'
 interface RowProps {
   machine: Machine
   now: number
+  busy: boolean
   onReplace: () => void
   onRevoke: () => void
 }
 
-function MachineRow({ machine: m, now, onReplace, onRevoke }: RowProps) {
+function MachineRow({ machine: m, now, busy, onReplace, onRevoke }: RowProps) {
   const [asking, setAsking] = useState<'replace' | 'revoke' | null>(null)
   const revoked = m.key_prefix === null
+  const confirm = useRef<HTMLButtonElement>(null)
+  useEffect(() => confirm.current?.focus(), [asking])
 
   return (
     <li class="panel machine">
@@ -47,11 +50,11 @@ function MachineRow({ machine: m, now, onReplace, onRevoke }: RowProps) {
       </p>
       {asking === null ? (
         <p class="actions">
-          <button type="button" onClick={() => (revoked ? onReplace() : setAsking('replace'))}>
+          <button type="button" disabled={busy} onClick={() => (revoked ? onReplace() : setAsking('replace'))}>
             {revoked ? 'Create new key' : 'Replace key'}
           </button>
           {!revoked && (
-            <button type="button" class="danger" onClick={() => setAsking('revoke')}>
+            <button type="button" class="danger" disabled={busy} onClick={() => setAsking('revoke')}>
               Revoke key
             </button>
           )}
@@ -64,8 +67,10 @@ function MachineRow({ machine: m, now, onReplace, onRevoke }: RowProps) {
               : 'The key stops working at once and the open sessions end.'}
           </p>
           <button
+            ref={confirm}
             type="button"
             class="danger"
+            disabled={busy}
             onClick={() => {
               const confirmed = asking === 'replace' ? onReplace : onRevoke
               setAsking(null)
@@ -91,7 +96,10 @@ export function Machines() {
   const [name, setName] = useState('')
   const [error, setError] = useState('')
   // The key lives only here, so it is gone once the page is left.
-  const [created, setCreated] = useState<MachineKey | null>(null)
+  const [created, setCreated] = useState<CreatedKey | null>(null)
+  const [busy, setBusy] = useState(false)
+  // Set at once: a second click can come before the buttons are disabled.
+  const running = useRef(false)
 
   const fail = (e: unknown): void => setError(e instanceof Error ? e.message : 'That did not work.')
   const load = useCallback(async (): Promise<void> => {
@@ -104,26 +112,34 @@ export function Machines() {
 
   useEffect(() => void load(), [load, version])
 
-  const run = async (action: () => Promise<MachineKey | void>): Promise<boolean> => {
-    setError('')
-    try {
-      const result = await action()
-      if (result) {
-        setCreated(result)
-      }
-      await load()
-
-      return true
-    } catch (e) {
-      fail(e)
-
+  const run = async (action: () => Promise<unknown>): Promise<boolean> => {
+    if (running.current) {
       return false
     }
+    running.current = true
+    setBusy(true)
+    setError('')
+    let done = false
+    try {
+      await action()
+      await load()
+      done = true
+    } catch (e) {
+      fail(e)
+    }
+    running.current = false
+    setBusy(false)
+
+    return done
+  }
+
+  const show = async (request: Promise<MachineKey>, replaced: boolean): Promise<void> => {
+    setCreated({ ...(await request), replaced })
   }
 
   const add = async (e: Event): Promise<void> => {
     e.preventDefault()
-    if (await run(() => api.createMachine(name.trim()))) {
+    if (await run(() => show(api.createMachine(name.trim()), false))) {
       setName('')
     }
   }
@@ -136,7 +152,7 @@ export function Machines() {
           Machine name
           <input required maxLength={100} value={name} onInput={(e) => setName(e.currentTarget.value)} />
         </label>
-        <button type="submit" class="primary">
+        <button type="submit" class="primary" disabled={busy}>
           Add machine
         </button>
       </form>
@@ -145,6 +161,9 @@ export function Machines() {
           {error}
         </p>
       )}
+      <p class="visually-hidden" role="status" data-testid="key-announcement">
+        {created ? `New key for ${created.machine.name} is shown below.` : ''}
+      </p>
       {created && me && <KeySetup key={created.key} created={created} me={me} onDone={() => setCreated(null)} />}
       {machines === null ? (
         <p class="empty">Loading.</p>
@@ -157,7 +176,8 @@ export function Machines() {
               key={m.id}
               machine={m}
               now={now}
-              onReplace={() => void run(() => api.replaceKey(m.id))}
+              busy={busy}
+              onReplace={() => void run(() => show(api.replaceKey(m.id), true))}
               onRevoke={() =>
                 void run(async () => {
                   await api.revokeKey(m.id)

@@ -10,20 +10,34 @@ export function releaseURL(version: string): string {
   return version === 'dev' ? `${repository}/releases` : `${repository}/releases/tag/${encodeURIComponent(version)}`
 }
 
-export function clientCommands(url: string, key: string): string {
+export type System = 'linux' | 'macos'
+
+const checksum: Record<System, string> = {
+  linux: 'sha256sum --check --ignore-missing checksums.txt',
+  macos: 'shasum -a 256 --check --ignore-missing checksums.txt'
+}
+
+// One chain, so that a failed check installs nothing. No comments: an
+// interactive zsh would run them.
+export function clientCommands(url: string, key: string, system: System): string {
   return [
-    '# In the folder with the downloaded archive and checksums.txt',
-    '# (on macOS: shasum -a 256 --check --ignore-missing checksums.txt)',
-    'sha256sum --check --ignore-missing checksums.txt',
+    checksum[system],
     'mkdir -p ~/.local/bin',
     'tar -xzf fleetwork-client_*.tar.gz -C ~/.local/bin fleetwork-client',
-    `fleetwork-client configure --url ${base(url)} --key ${key}`
-  ].join('\n')
+    `~/.local/bin/fleetwork-client configure --url ${base(url)} --key ${key}`
+  ].join(' &&\n')
 }
 
 export function claudeMcp(url: string, key: string): string {
   return `claude mcp add --scope user --transport http fleetwork ${base(url)}/mcp \\\n    --header "Authorization: Bearer ${key}"`
 }
+
+/** Claude refuses to add a server that exists, so a new key replaces it. */
+export const claudeReplace = (url: string, key: string): string =>
+  `claude mcp remove --scope user fleetwork\n${claudeMcp(url, key)}`
+
+/** A second table of the same name would break Codex's configuration. */
+export const codexRemove = 'codex mcp remove fleetwork'
 
 export const claudePlugin = `claude plugin marketplace add ${marketplace}\nclaude plugin install fleetwork@fleetwork`
 

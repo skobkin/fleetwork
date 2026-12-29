@@ -46,6 +46,12 @@ describe('arrange', () => {
     expect(ids(out.groups[0]!.sessions)).toEqual([1, 5])
   })
 
+  it('never treats a waiting session as minor, pinned or not', () => {
+    const unpinned = { ...minor, state: 'waiting' as const, pinned: false }
+    expect(isMinor(unpinned)).toBe(false)
+    expect(arrange([unpinned], 'none', 'change').minor).toEqual([])
+  })
+
   it('takes waiting sessions out on top, even minor ones', () => {
     const out = arrange([a, { ...minor, state: 'waiting', pinned: true }, waiting], 'project', 'change')
     expect(ids(out.pinned).sort()).toEqual([3, 4])
