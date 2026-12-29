@@ -471,6 +471,14 @@ describe('machines', () => {
     await waitFor(() => expect(calls.filter((c) => c === 'GET /api/v1/machines')).toHaveLength(before + 1))
   })
 
+  it('reloads the list after a reconnect, which may have missed a change', async () => {
+    await open('/machines')
+    await screen.findByRole('heading', { name: 'dev-vm' })
+    const before = calls.filter((c) => c === 'GET /api/v1/machines').length
+    await act(() => FakeSocket.last.send({ type: 'snapshot', server_time: new Date().toISOString(), sessions: [] }))
+    await waitFor(() => expect(calls.filter((c) => c === 'GET /api/v1/machines')).toHaveLength(before + 1))
+  })
+
   it('shows why a machine could not be added', async () => {
     replies['POST /api/v1/machines'] = () => [409, { detail: 'a machine with this name exists' }]
     await open('/machines')

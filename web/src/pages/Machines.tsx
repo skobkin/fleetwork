@@ -96,6 +96,8 @@ function MachineRow({ machine: m, now, busy, onReplace, onRevoke }: RowProps) {
 export function Machines() {
   const me = useAuth((s) => s.me)
   const version = useFleet((s) => s.machinesVersion)
+  // A change made while the connection was down is announced to nobody.
+  const snapshots = useFleet((s) => s.snapshots)
   const now = useNow()
   const [machines, setMachines] = useState<Machine[] | null>(null)
   const [name, setName] = useState('')
@@ -115,7 +117,7 @@ export function Machines() {
     }
   }, [])
 
-  useEffect(() => void load(), [load, version])
+  useEffect(() => void load(), [load, version, snapshots])
 
   const run = async (action: () => Promise<unknown>): Promise<boolean> => {
     if (running.current) {
