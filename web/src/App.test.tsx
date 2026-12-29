@@ -744,6 +744,67 @@ describe('history', () => {
     expect(screen.getByRole('link', { name: 'Add login' })).toBeTruthy()
   })
 
+  /** Holds back the answers to further requests for one URL. */
+  function holdOn(held: string): () => Promise<void> {
+    const plain = fetch
+    const waiting: (() => void)[] = []
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string, init?: RequestInit) => {
+        const response = await plain(url, init)
+        if (url === held) {
+          await new Promise<void>((r) => waiting.push(r))
+        }
+
+        return response
+      })
+    )
+
+    return () => act(() => waiting.splice(0).forEach((r) => r()))
+  }
+  const olderButton = () => screen.getByRole('button', { name: 'Show older sessions' })
+  const asked = (): number => calls.filter((c) => c.startsWith('GET /api/v1/sessions?scope=history')).length
+
+  it('keeps the page steady while it loads again by itself', async () => {
+    serve()
+    await open('/history')
+    const button = await screen.findByRole('button', { name: 'Show older sessions' })
+    await waitFor(() => expect(button.getAttribute('aria-disabled')).toBe('false'))
+    const release = holdOn('/api/v1/sessions?scope=history')
+    await act(() => FakeSocket.last.send({ type: 'snapshot', server_time: at(), sessions: [] }))
+    expect(olderButton()).toBe(button)
+    expect(button.getAttribute('aria-disabled')).toBe('true')
+    expect(screen.queryByText('Loading.')).toBeNull()
+    await release()
+    await waitFor(() => expect(button.getAttribute('aria-disabled')).toBe('false'))
+  })
+
+  it('says that it loads what was asked for, and asks once', async () => {
+    serve()
+    await open('/history')
+    await screen.findByRole('link', { name: 'Add login' })
+    const release = holdOn('/api/v1/sessions?scope=history&before=5')
+    const button = olderButton()
+    const before = asked()
+    fireEvent.click(button)
+    expect(await screen.findByText('Loading.')).toBeTruthy()
+    expect(olderButton()).toBe(button)
+    expect(button.getAttribute('aria-disabled')).toBe('true')
+    fireEvent.click(button)
+    await release()
+    await screen.findByRole('link', { name: 'Older work' })
+    expect(screen.queryByText('Loading.')).toBeNull()
+    expect(asked()).toBe(before + 1)
+  })
+
+  it('asks once when it is opened', async () => {
+    serve()
+    await open('/history')
+    await screen.findByRole('link', { name: 'Add login' })
+    await act(() => new Promise((r) => setTimeout(r, 20)))
+    expect(asked()).toBe(1)
+  })
+
   it('does not show what was deleted while it was loading', async () => {
     const server = serve()
     const plain = fetch

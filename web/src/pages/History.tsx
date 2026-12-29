@@ -13,7 +13,9 @@ export function History() {
   const snapshots = useFleet((s) => s.snapshots)
   const [sessions, setSessions] = useState<Summary[]>([])
   const [next, setNext] = useState<number | null>(null)
-  const [busy, setBusy] = useState(true)
+  // Only a load that was asked for says that it is loading: one the page starts
+  // by itself must not make it jump.
+  const [busy, setBusy] = useState<'asked' | 'quiet' | null>('asked')
   const [error, setError] = useState('')
 
   // What is shown, for the functions that outlive a rendering.
@@ -26,7 +28,7 @@ export function History() {
   })
 
   // Loads the page before a cursor, or with null everything shown once more.
-  const load = useCallback(async (before: number | null): Promise<void> => {
+  const load = useCallback(async (before: number | null, asked: boolean): Promise<void> => {
     const shown = list.current
     if (shown.busy) {
       shown.stale = true
@@ -35,8 +37,11 @@ export function History() {
     }
     shown.busy = true
     shown.last = before
-    setBusy(true)
-    setError('')
+    setBusy(asked ? 'asked' : 'quiet')
+    // A failure stays said until a load succeeds or the user tries again.
+    if (asked) {
+      setError('')
+    }
     try {
       const older = before !== null
       const found = older ? [...shown.sessions] : []
@@ -52,21 +57,31 @@ export function History() {
       shown.pages = pages
       setSessions(found)
       setNext(cursor)
+      setError('')
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Loading failed.')
     }
     shown.busy = false
     if (shown.stale) {
       shown.stale = false
-      void load(null)
+      void load(null, false)
     } else {
-      setBusy(false)
+      setBusy(null)
     }
   }, [])
 
+  useEffect(() => void load(null, true), [load])
   // Also after a reconnect: many deletions at once close the connection rather
-  // than being announced one by one.
-  useEffect(() => void load(null), [load, snapshots])
+  // than being announced one by one. The first connection has missed nothing
+  // that the first load would not show.
+  const connected = useRef(snapshots)
+  useEffect(() => {
+    const before = connected.current
+    connected.current = snapshots
+    if (before > 0 && before !== snapshots) {
+      void load(null, false)
+    }
+  }, [load, snapshots])
 
   // A removal says that a session left the live ones: ended or deleted. For a
   // listed one, or one that may be in the answer under way, ask again.
@@ -77,7 +92,7 @@ export function History() {
         if (gone && gone !== before.removal) {
           const shown = list.current
           if (shown.busy || shown.sessions.some((s) => s.id === gone.id)) {
-            void load(null)
+            void load(null, false)
           }
         }
       }),
@@ -94,15 +109,16 @@ export function History() {
       {error && (
         <p class="error" role="alert">
           {error}{' '}
-          <button type="button" class="link" onClick={() => void load(list.current.last)}>
+          <button type="button" class="link" onClick={() => void load(list.current.last, true)}>
             Try again
           </button>
         </p>
       )}
-      {busy && <p class="empty">Loading.</p>}
-      {!busy && !error && sessions.length === 0 && <p class="empty">No session has ended yet.</p>}
-      {!busy && next !== null && (
-        <button type="button" onClick={() => void load(next)}>
+      {busy === 'asked' && <p class="empty">Loading.</p>}
+      {busy !== 'asked' && !error && sessions.length === 0 && <p class="empty">No session has ended yet.</p>}
+      {next !== null && (
+        // Stays in place, with the focus it may have, while anything loads.
+        <button type="button" aria-disabled={busy !== null} onClick={() => busy === null && void load(next, true)}>
           Show older sessions
         </button>
       )}
