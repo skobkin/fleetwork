@@ -1289,6 +1289,23 @@ describe('machines', () => {
     await focused(() => rowOf('old laptop'))
   })
 
+  // Without live updates, such as behind a proxy that blocks them, the page does
+  // not hear of a deletion elsewhere.
+  it.each([
+    ['Replace key', 'Yes, replace', 'POST /api/v1/machines/2/key'],
+    ['Revoke key', 'Yes, revoke', 'DELETE /api/v1/machines/2/key'],
+    ['Delete machine', 'Yes, delete', 'DELETE /api/v1/machines/2']
+  ])('drops a machine that turns out to be deleted on "%s"', async (start, yes, call) => {
+    deletable()
+    const row = await openRow('dev-vm')
+    replies['DELETE /api/v1/machines/2']!()
+    replies[call] = () => [404, { detail: 'not found' }]
+    fireEvent.click(within(row).getByRole('button', { name: start }))
+    confirm(row, yes)
+    await waitFor(() => expect(screen.queryByRole('heading', { name: 'dev-vm' })).toBeNull())
+    expect(screen.getByRole('alert').textContent).toBe('not found')
+  })
+
   it('moves the focus without waiting for the list after a deletion', async () => {
     deletable()
     await open('/machines')

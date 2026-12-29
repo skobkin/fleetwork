@@ -205,9 +205,10 @@ export function Machines() {
       done = true
     } catch (e) {
       fail(e)
-      // Without an answer, the change may still have been made. Not awaited,
-      // and quiet, so that the message above stays and the buttons come back.
-      if (e instanceof ApiError && e.status === 0) {
+      // Without an answer, the change may still have been made; with a 404, the
+      // machine was deleted elsewhere. Not awaited, and quiet, so that the
+      // message above stays and the buttons come back.
+      if (e instanceof ApiError && (e.status === 0 || e.status === 404)) {
         fetchList().catch(() => {})
       }
     }
