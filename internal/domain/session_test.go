@@ -552,7 +552,7 @@ func TestSweepLongRunning(t *testing.T) {
 func TestSweepSubagentExpiry(t *testing.T) {
 	r := in(t, StateWorking)
 	r.apply(hookproto.EventSubagentStart, agent("a1"))
-	r.apply(hookproto.EventPreToolUse, agent("a1"), tool("Bash"), use("s1"))
+	r.apply(hookproto.EventPostToolUse, agent("a1"), tool("Bash"), use("s1"))
 	r.wait(30*time.Minute - time.Second)
 	r.sweep()
 	if r.s.State != StateWorking || r.s.Subagents[0].EndedAt != nil || !Unconfirmed(r.s, r.now) {

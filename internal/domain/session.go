@@ -470,8 +470,10 @@ func (s *Session) startIsObsolete(e hookproto.Event) bool {
 	if e.At.IsZero() {
 		return false
 	}
-	// A large step back is a new client clock, which order has already handled.
-	if e.At.Before(s.TurnEndClientAt) {
+	// The main agent's turns say nothing about sub-agents, which may go on in
+	// the background. A large step back is a new client clock, which order has
+	// already handled.
+	if e.AgentID == "" && e.At.Before(s.TurnEndClientAt) {
 		return true
 	}
 
@@ -596,7 +598,12 @@ func Sweep(s *Session, now time.Time, idleEnd time.Duration) []Change {
 	s.Tools = slices.DeleteFunc(s.Tools, func(tool ToolInFlight) bool { return now.Sub(tool.StartedAt) >= LongRunningLimit })
 	expired := false
 	for _, a := range s.Subagents {
-		if a.EndedAt == nil && now.Sub(a.LastEventAt) >= SubagentTimeout {
+		limit := SubagentTimeout
+		// A long build is not a lost sub-agent.
+		if slices.ContainsFunc(s.Tools, func(tool ToolInFlight) bool { return tool.AgentID == a.ID }) {
+			limit = LongRunningLimit
+		}
+		if a.EndedAt == nil && now.Sub(a.LastEventAt) >= limit {
 			t.endSubagent(a.ID, time.Time{})
 			expired = true
 		}
