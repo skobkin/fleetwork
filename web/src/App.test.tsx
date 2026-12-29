@@ -348,6 +348,8 @@ describe('machines', () => {
     await screen.findByText(machineKey.key)
     expect(document.body.textContent).toContain(`Authorization: Bearer ${machineKey.key}`)
     expect(document.body.textContent).toContain('default_tools_approval_mode = "approve"')
+    expect(document.body.textContent).toContain('chmod 600 ~/.codex/config.toml')
+    expect(document.body.textContent).toContain(`printf '%s\\n' ${machineKey.key} | ~/.local/bin/fleetwork-client`)
     expect(document.body.textContent).toContain('/hooks')
     expect(document.body.textContent).toContain('shell history')
     expect(screen.getByRole('link', { name: /Download the client/ }).getAttribute('href')).toBe(

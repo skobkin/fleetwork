@@ -132,6 +132,10 @@ docker compose exec fleetwork fleetwork keys revoke <machine name or id>
 Create a key for the machine first. Below, `https://fleetwork.example.com` and
 `YOUR_KEY` stand for your server and that key; the page that shows a new key has
 them filled in. Pasted commands leave the key in your shell history.
+The client gets the key on standard input, so it shows up in no process list.
+`claude mcp add` has no other way to take the header than as an argument: while
+it runs, other users of the machine can see the key in the process list. On a
+shared machine, check who is logged in first.
 
 Claude Code and Codex use the same client, so install it once.
 
@@ -152,14 +156,15 @@ On Linux, run in that folder:
 sha256sum --check --ignore-missing checksums.txt &&
 mkdir -p ~/.local/bin &&
 tar -xzf fleetwork-client_*.tar.gz -C ~/.local/bin fleetwork-client &&
-~/.local/bin/fleetwork-client configure --url https://fleetwork.example.com --key YOUR_KEY
+printf '%s\n' YOUR_KEY | ~/.local/bin/fleetwork-client configure --url https://fleetwork.example.com --key -
 ```
 
 On macOS, replace the first line with
 `shasum -a 256 --check --ignore-missing checksums.txt &&`.
 
-The hooks find the client on `PATH` or at `~/.local/bin/fleetwork-client`. With
-`--key -` the client reads the key from standard input instead. It saves both
+The hooks find the client in an absolute `PATH` entry or at
+`~/.local/bin/fleetwork-client`. `--key -` makes the client read the key from
+standard input, and `printf` is built into the shell. The client saves both
 values to `~/.config/fleetwork/client.json`, readable by you only.
 
 ## Claude Code
@@ -219,6 +224,12 @@ Start a new Claude Code session afterwards.
 url = "https://fleetwork.example.com/mcp"
 http_headers = { "Authorization" = "Bearer YOUR_KEY" }
 default_tools_approval_mode = "approve"
+```
+
+The file now holds the key, so keep it to yourself:
+
+```sh
+chmod 600 ~/.codex/config.toml
 ```
 
 The server must be named `fleetwork`, and only the `Bearer` scheme works.
@@ -295,7 +306,7 @@ Use "Replace key" on the Machines page; the old key stops working at once. Then,
 on that machine:
 
 ```sh
-~/.local/bin/fleetwork-client configure --url https://fleetwork.example.com --key YOUR_NEW_KEY
+printf '%s\n' YOUR_NEW_KEY | ~/.local/bin/fleetwork-client configure --url https://fleetwork.example.com --key -
 
 # Claude Code
 claude mcp remove --scope user fleetwork
@@ -338,7 +349,13 @@ Start on the machine that isn't showing up:
 
 It checks the configuration, the connection, the key, the versions, the plugin,
 the hooks and the MCP server of both harnesses, and never prints the key. Lines
-marked `FAIL` say what to do.
+marked `FAIL` say what to do. Lines marked `warn` point at a risk: a file with
+the key that others can read, or a server named `fleetwork` that the directory
+you run it in brings along (`.mcp.json` or `.codex/config.toml`).
+
+Don't use a `fleetwork` server that a repository brings along. In Claude Code the
+hooks leave one from `.mcp.json` or an agent file alone, so Claude asks you
+before using it. Codex doesn't tell the hooks where a server comes from.
 
 A missing client or a dead server never blocks an agent: the hooks stay silent.
 So a machine that shows nothing is the usual sign of a problem.

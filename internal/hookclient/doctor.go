@@ -362,6 +362,14 @@ func sameFile(a, b string) bool {
 	return errX == nil && errY == nil && os.SameFile(x, y)
 }
 
+// checkPrivate warns when other users of the machine can read a file that holds
+// the key.
+func checkPrivate(r *report, path string) {
+	if info, err := os.Stat(path); err == nil && info.Mode().Perm()&0o077 != 0 {
+		r.warn("%s holds the key and can be read by others; run: chmod 600 %s", path, path)
+	}
+}
+
 // configDir is a harness's settings directory and whether the user moved it.
 func configDir(env Env, variable, name string) (dir string, moved bool) {
 	if dir = env.Getenv(variable); dir != "" {
@@ -392,6 +400,7 @@ func checkClaude(r *report, env Env, cfg Config) bool {
 	if !moved {
 		mcpFile = filepath.Join(env.Getenv("HOME"), ".claude.json")
 	}
+	checkPrivate(r, mcpFile)
 	var settings struct {
 		Plugins   map[string]any `json:"enabledPlugins"`
 		NoHooking bool           `json:"disableAllHooks"`
@@ -446,7 +455,9 @@ func checkClaude(r *report, env Env, cfg Config) bool {
 func checkCodex(r *report, env Env, cfg Config) bool {
 	serverURL := cfg.URL
 	dir, _ := configDir(env, "CODEX_HOME", ".codex")
-	b, err := os.ReadFile(filepath.Join(dir, "config.toml")) //nolint:gosec // As above.
+	file := filepath.Join(dir, "config.toml")
+	checkPrivate(r, file)
+	b, err := os.ReadFile(file) //nolint:gosec // As above.
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		r.fail("Codex: cannot read its configuration: %v", err)
 

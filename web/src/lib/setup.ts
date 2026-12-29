@@ -18,13 +18,15 @@ const checksum: Record<System, string> = {
 }
 
 // One chain, so that a failed check installs nothing. No comments: an
-// interactive zsh would run them.
+// interactive zsh would run them. The key reaches the client through printf,
+// which is built into the shell: in an argument, other users of the machine
+// could read it from the process list.
 export function clientCommands(url: string, key: string, system: System): string {
   return [
     checksum[system],
     'mkdir -p ~/.local/bin',
     'tar -xzf fleetwork-client_*.tar.gz -C ~/.local/bin fleetwork-client',
-    `~/.local/bin/fleetwork-client configure --url ${base(url)} --key ${key}`
+    `printf '%s\\n' ${key} | ~/.local/bin/fleetwork-client configure --url ${base(url)} --key -`
   ].join(' &&\n')
 }
 
@@ -42,6 +44,9 @@ export const codexRemove = 'codex mcp remove fleetwork'
 export const claudePlugin = `claude plugin marketplace add ${marketplace}\nclaude plugin install fleetwork@fleetwork`
 
 export const codexPlugin = `codex plugin marketplace add ${marketplace}\ncodex plugin add fleetwork@fleetwork`
+
+/** The block holds the key, and Codex may have created the file readable. */
+export const codexProtect = 'chmod 600 ~/.codex/config.toml'
 
 export function codexToml(url: string, key: string): string {
   return [

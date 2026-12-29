@@ -385,3 +385,27 @@ func TestDoctorWarnsAboutAProjectServer(t *testing.T) {
 		t.Errorf("home:\n%s", out)
 	}
 }
+
+// Both files hold the key, so other users of the machine must not read them.
+func TestDoctorWarnsAboutReadableSettings(t *testing.T) {
+	srv := doctorServer(t, "v1.0.0")
+	e := newTestEnv(t, srv.URL)
+	setUp(t, e, srv.URL)
+	for _, path := range []string{filepath.Join(e.home, ".claude.json"), filepath.Join(e.home, ".codex", "config.toml")} {
+		for mode, warns := range map[os.FileMode]bool{0o600: false, 0o400: false, 0o640: true, 0o604: true, 0o644: true} {
+			if err := os.Chmod(path, mode); err != nil {
+				t.Fatal(err)
+			}
+			code, out := doctor(e)
+			if code != 0 || strings.Contains(out, "warn  "+path) != warns {
+				t.Errorf("%s %o: code %d\n%s", path, mode, code, out)
+			}
+			if warns && !strings.Contains(out, "chmod 600 "+path) {
+				t.Errorf("no advice:\n%s", out)
+			}
+		}
+		if err := os.Chmod(path, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+}

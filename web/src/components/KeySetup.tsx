@@ -8,6 +8,7 @@ import {
   claudeReplace,
   clientCommands,
   codexPlugin,
+  codexProtect,
   codexRemove,
   codexToml,
   releaseURL
@@ -72,6 +73,8 @@ export function KeySetup({ created, me, onDone }: { created: CreatedKey; me: Me;
         {replaced ? 'Then add' : 'Add'} this to <code>~/.codex/config.toml</code>:
       </p>
       <CopyBlock label="Codex: config.toml" text={codexToml(me.public_url, key)} />
+      <p>Then keep the file to yourself:</p>
+      <CopyBlock label="Codex: make config.toml private" text={codexProtect} />
       <Plugin folded={replaced}>
         <CopyBlock label="Codex: install the plugin" text={codexPlugin} />
         <p>
