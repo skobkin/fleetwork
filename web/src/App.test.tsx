@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/preact'
+import { act, cleanup, createEvent, fireEvent, render, screen, waitFor, within } from '@testing-library/preact'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import detail from '../../internal/contract/testdata/detail.json'
@@ -773,10 +773,57 @@ describe('history', () => {
     const release = holdOn('/api/v1/sessions?scope=history')
     await act(() => FakeSocket.last.send({ type: 'snapshot', server_time: at(), sessions: [] }))
     expect(olderButton()).toBe(button)
-    expect(button.getAttribute('aria-disabled')).toBe('true')
+    // Still there to be pressed, so it looks as before.
+    expect(button.getAttribute('aria-disabled')).toBe('false')
     expect(screen.queryByText('Loading.')).toBeNull()
     await release()
-    await waitFor(() => expect(button.getAttribute('aria-disabled')).toBe('false'))
+    expect(olderButton()).toBe(button)
+  })
+
+  it('loads the older page asked for during a reload of its own, after it', async () => {
+    serve()
+    await open('/history')
+    const button = await screen.findByRole('button', { name: 'Show older sessions' })
+    const release = holdOn('/api/v1/sessions?scope=history')
+    await act(() => FakeSocket.last.send({ type: 'snapshot', server_time: at(), sessions: [] }))
+    const before = asked()
+    fireEvent.click(button)
+    fireEvent.click(button)
+    expect(screen.getByText('Loading.')).toBeTruthy()
+    expect(button.getAttribute('aria-disabled')).toBe('true')
+    await release()
+    await screen.findByRole('link', { name: 'Older work' })
+    expect(screen.queryByText('Loading.')).toBeNull()
+    expect(asked()).toBe(before + 1)
+  })
+
+  /** Opens the history before the live connection is up. */
+  async function openUnconnected(): Promise<void> {
+    visit('/history')
+    render(<App />)
+    await waitFor(() => expect(FakeSocket.all.length).toBeGreaterThan(0))
+  }
+  const connect = () => act(() => FakeSocket.last.send({ type: 'snapshot', server_time: at(), sessions: [] }))
+
+  it('tries a failed first load again when the live connection comes up', async () => {
+    replies['GET /api/v1/sessions?scope=history'] = () => [500, { detail: 'internal error' }]
+    await openUnconnected()
+    await screen.findByRole('alert')
+    serve()
+    await connect()
+    await screen.findByRole('link', { name: 'Add login' })
+    expect(screen.queryByRole('alert')).toBeNull()
+    expect(asked()).toBe(2)
+  })
+
+  it('loads again when the live connection comes up long after the first load', async () => {
+    serve()
+    await openUnconnected()
+    await screen.findByRole('link', { name: 'Add login' })
+    const now = performance.now.bind(performance)
+    vi.spyOn(performance, 'now').mockImplementation(() => now() + 6000)
+    await connect()
+    await waitFor(() => expect(asked()).toBe(2))
   })
 
   it('says that it loads what was asked for, and asks once', async () => {
@@ -937,6 +984,8 @@ describe('machines', () => {
   beforeEach(() => {
     const now = performance.now.bind(performance)
     vi.spyOn(performance, 'now').mockImplementation(() => now() + skipped)
+    // A browser stamps events by this clock; jsdom uses the time of day.
+    vi.spyOn(Event.prototype, 'timeStamp', 'get').mockImplementation(() => performance.now())
   })
 
   /** Clicks the confirming button as someone does who has read the question. */
@@ -1080,6 +1129,54 @@ describe('machines', () => {
     await waitFor(() => expect(add.disabled).toBe(true))
     await screen.findByText(machineKey.key)
     expect(calls.filter((c) => c === 'POST /api/v1/machines')).toHaveLength(1)
+  })
+
+  /** A click that happened at one time and is handled now. */
+  function clickedAt(button: HTMLElement, time: number): void {
+    const click = createEvent.click(button)
+    Object.defineProperty(click, 'timeStamp', { value: time })
+    fireEvent(button, click)
+  }
+
+  it('goes by the time of the click, not of its handling', async () => {
+    replies['DELETE /api/v1/machines/2'] = () => [204, null]
+    const row = await openRow('dev-vm')
+    const before = performance.now()
+    fireEvent.click(within(row).getByRole('button', { name: 'Delete machine' }))
+    await focused(() => within(row).getByRole('button', { name: 'Keep the machine' }))
+    const soon = performance.now() + 100
+    // Something long keeps the page busy while the second tap waits.
+    later()
+    const yes = within(row).getByRole('button', { name: 'Yes, delete' })
+    clickedAt(yes, soon)
+    clickedAt(yes, before)
+    expect(calls).not.toContain('DELETE /api/v1/machines/2')
+    expect(yes.isConnected).toBe(true)
+    // A click without a pointer, from a keyboard or a script, counts as usual.
+    yes.click()
+    await waitFor(() => expect(calls).toContain('DELETE /api/v1/machines/2'))
+  })
+
+  it('says nothing of an older list request that fails late', async () => {
+    await open('/machines')
+    await screen.findByRole('heading', { name: 'dev-vm' })
+    let fail = (): void => {}
+    let held = false
+    intercept('GET /api/v1/machines', (answer) => {
+      if (held) {
+        return Promise.resolve(answer)
+      }
+      held = true
+
+      return new Promise((_, reject) => (fail = () => reject(new TypeError('network'))))
+    })
+    await changed()
+    await waitFor(() => expect(held).toBe(true))
+    await changed()
+    await act(() => new Promise((r) => setTimeout(r, 20)))
+    await act(() => fail())
+    await act(() => new Promise((r) => setTimeout(r, 20)))
+    expect(screen.queryByRole('alert')).toBeNull()
   })
 
   const deletion = "This deletes the machine, its key and all its sessions, including the history. It can't be undone."

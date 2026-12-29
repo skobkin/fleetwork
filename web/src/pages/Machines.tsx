@@ -46,10 +46,15 @@ function MachineRow({ machine: m, now, busy, onReplace, onRevoke, onDelete }: Ro
   const row = useRef<HTMLLIElement>(null)
   // The safe answer takes the focus, so that a held Enter confirms nothing.
   const keep = useRef<HTMLButtonElement>(null)
-  useEffect(() => keep.current?.focus(), [asking])
-  const askedAt = useRef(0)
-  const ask = (question: keyof typeof questions): void => {
+  // Since when the question is on screen, by the clock of event.timeStamp. A
+  // tap counts from when it was made: it may be handled much later.
+  const askedAt = useRef(Infinity)
+  useEffect(() => {
     askedAt.current = performance.now()
+    keep.current?.focus()
+  }, [asking])
+  const ask = (question: keyof typeof questions): void => {
+    askedAt.current = Infinity
     setAsking(question)
   }
 
@@ -112,7 +117,7 @@ function MachineRow({ machine: m, now, busy, onReplace, onRevoke, onDelete }: Ro
             type="button"
             class="danger"
             disabled={busy}
-            onClick={() => performance.now() - askedAt.current >= readFor && answer(actions[asking])}
+            onClick={(e) => e.timeStamp - askedAt.current >= readFor && answer(actions[asking])}
           >
             {questions[asking].yes}
           </button>
@@ -153,7 +158,16 @@ export function Machines() {
   // on it, unless the key may be of a machine newer than the list.
   const fetchList = useCallback(async (): Promise<void> => {
     const number = ++lists.current.asked
-    const found = (await api.machines()).machines
+    let found: Machine[]
+    try {
+      found = (await api.machines()).machines
+    } catch (e) {
+      // Not worth a word if a newer list is shown already.
+      if (number <= lists.current.shown) {
+        return
+      }
+      throw e
+    }
     if (number <= lists.current.shown) {
       return
     }

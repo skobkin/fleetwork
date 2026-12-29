@@ -55,3 +55,9 @@ describe('the logo that leads home', () => {
     expect(rules('header .home')).toMatch(/place-self: end start;/)
   })
 })
+
+describe('a button that is not available', () => {
+  it('looks the same whether disabled or only marked so', () => {
+    expect(css).toMatch(/button:disabled,\nbutton\[aria-disabled='true'\] \{/)
+  })
+})

@@ -7,6 +7,9 @@ import { useNow } from '../lib/useNow'
 import { useFleet } from '../stores/fleet'
 import { useAuth } from '../stores/session'
 
+// A first load this old is repeated when the live connection comes up.
+const staleAfter = 5000
+
 export function History() {
   const days = useAuth((s) => s.me?.retention_days)
   const now = useNow()
@@ -24,7 +27,14 @@ export function History() {
     pages: 0,
     busy: false,
     stale: false,
-    last: null as number | null
+    last: null as number | null,
+    next: null as number | null,
+    /** When the latest load succeeded, or null if it failed. */
+    loadedAt: null as number | null,
+    /** The running load was asked for. */
+    asked: false,
+    /** The older page was asked for while the page was loading by itself. */
+    wanted: false
   })
 
   // Loads the page before a cursor, or with null everything shown once more.
@@ -37,7 +47,8 @@ export function History() {
     }
     shown.busy = true
     shown.last = before
-    setBusy(asked ? 'asked' : 'quiet')
+    shown.asked = asked
+    setBusy(asked || shown.wanted ? 'asked' : 'quiet')
     // A failure stays said until a load succeeds or the user tries again.
     if (asked) {
       setError('')
@@ -55,30 +66,51 @@ export function History() {
       } while (!older && pages < shown.pages && cursor !== null)
       shown.sessions = found
       shown.pages = pages
+      shown.next = cursor
+      shown.loadedAt = performance.now()
       setSessions(found)
       setNext(cursor)
       setError('')
     } catch (e) {
+      shown.loadedAt = null
+      // The message is the answer to what was asked for meanwhile.
+      shown.wanted = false
       setError(e instanceof Error ? e.message : 'Loading failed.')
     }
     shown.busy = false
     if (shown.stale) {
       shown.stale = false
       void load(null, false)
+    } else if (shown.wanted && shown.next !== null) {
+      shown.wanted = false
+      void load(shown.next, true)
     } else {
+      shown.wanted = false
       setBusy(null)
     }
   }, [])
 
+  const older = (): void => {
+    const shown = list.current
+    if (!shown.busy) {
+      void load(next, true)
+    } else if (!shown.asked) {
+      shown.wanted = true
+      setBusy('asked')
+    }
+  }
+
   useEffect(() => void load(null, true), [load])
   // Also after a reconnect: many deletions at once close the connection rather
   // than being announced one by one. The first connection has missed nothing
-  // that the first load would not show.
+  // that a load made just before it, or still under way, would not show.
   const connected = useRef(snapshots)
   useEffect(() => {
     const before = connected.current
     connected.current = snapshots
-    if (before > 0 && before !== snapshots) {
+    const shown = list.current
+    const old = !shown.busy && (shown.loadedAt === null || performance.now() - shown.loadedAt > staleAfter)
+    if (before !== snapshots && (before > 0 || old)) {
       void load(null, false)
     }
   }, [load, snapshots])
@@ -117,8 +149,9 @@ export function History() {
       {busy === 'asked' && <p class="empty">Loading.</p>}
       {busy !== 'asked' && !error && sessions.length === 0 && <p class="empty">No session has ended yet.</p>}
       {next !== null && (
-        // Stays in place, with the focus it may have, while anything loads.
-        <button type="button" aria-disabled={busy !== null} onClick={() => busy === null && void load(next, true)}>
+        // Stays in place, with the focus it may have, while anything loads. It
+        // can still be pressed while the page loads by itself.
+        <button type="button" aria-disabled={busy === 'asked'} onClick={older}>
           Show older sessions
         </button>
       )}

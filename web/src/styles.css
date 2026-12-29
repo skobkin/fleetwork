@@ -144,7 +144,8 @@ button:hover {
   background: var(--raised);
 }
 
-button:disabled {
+button:disabled,
+button[aria-disabled='true'] {
   cursor: wait;
   opacity: 0.6;
 }
