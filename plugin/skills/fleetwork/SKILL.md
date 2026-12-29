@@ -32,7 +32,8 @@ Call `plan_update` as items start and finish, not all at the end.
 - `cancelled`: no longer needed.
 
 Add new items with `add` in `plan_update`.
-Before you end your turn, leave nothing `in_progress`.
+Before you end your turn, leave nothing `in_progress` unless a background task is
+still working on it.
 
 ## Replanning
 
