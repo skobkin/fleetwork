@@ -17,3 +17,7 @@ node_modules/
 
 # Agent worktrees
 /.claude/worktrees/
+
+# The frontend build writes here; only the placeholder page is committed.
+/internal/frontend/dist/*
+!/internal/frontend/dist/index.html
