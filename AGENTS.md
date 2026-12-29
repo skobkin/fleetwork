@@ -1,0 +1,53 @@
+# Fleetwork
+
+Self-hosted dashboard for coding agents: a Go server with an embedded Preact UI,
+a hook client and a plugin for Claude Code and Codex. User documentation is in
+[README.md](README.md), the design in
+[docs/superpowers/specs](docs/superpowers/specs).
+
+## Layout
+
+- `cmd/fleetwork` server commands, `cmd/fleetwork-client` hook client
+- `internal/` server and client packages; `internal/config` holds every setting
+- `web/` Preact UI; its build writes `internal/frontend/dist`, where only the
+  placeholder `index.html` is committed
+- `plugin/`, `.claude-plugin/marketplace.json` plugin for both harnesses
+- `.woodpecker/`, `.goreleaser.yaml`, `Dockerfile`, `ci/` build and release
+
+## Checks
+
+Go:
+
+```sh
+golangci-lint fmt ./... && golangci-lint run ./... && go vet ./... && go test -race ./...
+```
+
+Frontend, in a `node:24-alpine` container, inside `web/`:
+
+```sh
+npm ci && npm run lint && npm run typecheck && npm run test && npm run build
+```
+
+## Rules
+
+- Settings are `FW_` environment variables only. A new one goes into
+  `internal/config`, `.env.dist` and the table in README.md.
+- Secrets never appear in logs or errors.
+- `fleetwork-client` uses only the standard library and `internal/hookproto`.
+- No prompt text, tool input or output, or agent message leaves the client.
+- Agent text is untrusted: render it as plain text and limit its length.
+- The API contract is shared through `internal/contract/testdata`, which the Go,
+  frontend and client tests read.
+- The setup commands exist in `web/src/lib/setup.ts`, README.md and, for file
+  names, `.goreleaser.yaml`. Change them together.
+- English comments, Conventional Commits.
+
+## Releasing
+
+1. Set the same `version` in `plugin/.claude-plugin/plugin.json` and
+   `plugin/.codex-plugin/plugin.json`. Harnesses update a plugin by this version.
+2. Commit, then tag that commit `v<version>`.
+
+The tag publishes the client and plugin to a Forgejo release and the server image
+to Docker Hub and GHCR. `ci/check-plugin-version.sh` stops the release if the
+manifests and the tag differ.
