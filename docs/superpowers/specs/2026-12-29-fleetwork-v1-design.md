@@ -58,7 +58,7 @@ The **session** is the main entity; plans are an optional part of it. SQLite tab
 - **Late events:** each event carries the client's start time, and an older event never overwrites a newer state of the same agent (the main agent or one sub-agent). Their hooks run separately, so times of different agents are not compared.
 - **Lost endings:** a sub-agent with no activity for 30 min counts as finished; with a tool in flight it gets the same 2 h as the main agent. A waiting session is unpinned after 4 h.
 - **Reopening:** any new event reopens an ended session. Clear and fork create a new one.
-- **Context:** after compaction or resume, the current plan is put back into the agent's context.
+- **Context:** after compaction or resume, the current plan is put back into the agent's context. It is framed as data recorded by Fleetwork, not instructions, and every value is a JSON string, so stored text can't end its quoting or start a line. Only open items are listed. The text stays within 8,000 bytes (the client cuts off at 8 KiB); items that don't fit are counted instead.
 
 **Known limits**, because the harnesses send no event for these:
 - Approving a permission request isn't reported, so the card shows waiting until that call finishes.
