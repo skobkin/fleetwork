@@ -15,7 +15,9 @@ const gitTimeout = 500 * time.Millisecond
 
 // describe names the project and branch of a working directory. The project is
 // the main checkout's name, so worktrees group with their repository; without a
-// repository it is the directory's name.
+// repository it is the directory's name. Both are empty if Git did not answer in
+// time: the server then keeps what it knows, instead of moving the session to
+// another project whenever the machine is busy.
 func describe(ctx context.Context, cwd string) (project, branch string) {
 	project = filepath.Base(cwd)
 	ctx, cancel := context.WithTimeout(ctx, gitTimeout)
@@ -24,12 +26,18 @@ func describe(ctx context.Context, cwd string) (project, branch string) {
 	out, ok := gitOutput(ctx, cwd, "rev-parse", "--path-format=absolute",
 		"--git-common-dir", "--show-toplevel", "--git-dir")
 	dirs := strings.Split(out, "\n")
+	if ctx.Err() != nil {
+		return "", ""
+	}
 	if !ok || len(dirs) != 3 {
 		return clip(project), ""
 	}
 	project = projectName(ctx, dirs[0], dirs[1], dirs[2])
 	// Fails for a detached HEAD.
 	branch, _ = gitOutput(ctx, cwd, "symbolic-ref", "--quiet", "--short", "HEAD")
+	if ctx.Err() != nil {
+		return "", ""
+	}
 
 	return clip(project), clip(branch)
 }

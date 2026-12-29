@@ -121,7 +121,8 @@ func TestSlowGitIsCutOff(t *testing.T) {
 	if d := time.Since(start); d > 900*time.Millisecond {
 		t.Errorf("took %s", d)
 	}
-	if project != "slow" || branch != "" {
+	// Not a guess: it would move the session to another project.
+	if project != "" || branch != "" {
 		t.Errorf("got %q %q", project, branch)
 	}
 }

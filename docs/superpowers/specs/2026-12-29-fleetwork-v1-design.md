@@ -39,7 +39,7 @@ The **session** is the main entity; plans are an optional part of it. SQLite tab
 - **Item:** server-assigned ID such as `p1.3` (plan 1, item 3; unique within the session), text, status (`pending`, `in_progress`, `blocked`, `done`, `cancelled`), note, timestamps for creation, start, finish and last change.
 - **Progress:** `done / (all - cancelled)` of the current plan.
 - **Last change:** last plan or state change. Plain activity is stored and shown separately, so cards don't reshuffle every few seconds.
-- **Project:** name of the main git checkout, so worktrees group with their repo; otherwise the cwd's base name.
+- **Project:** name of the main git checkout, so worktrees group with their repo; otherwise the cwd's base name. If Git does not answer in time, the session keeps the project and branch it had.
 
 ### Session state
 | State | Set by |

@@ -635,3 +635,19 @@ func TestEnd(t *testing.T) {
 		t.Errorf("ended twice: %+v", changes)
 	}
 }
+
+// The client leaves the project out when Git did not answer in time.
+func TestEventWithoutAProject(t *testing.T) {
+	unknown := func(e *hookproto.Event) { e.CWD, e.Project, e.Branch = "/src/x/web", "", "" }
+	r := in(t, StateWorking)
+	r.apply(hookproto.EventPostToolUse, tool("Bash"), unknown)
+	if r.s.Project != "x" || r.s.Branch != "main" {
+		t.Errorf("project %q, branch %q", r.s.Project, r.s.Branch)
+	}
+
+	r = newRig(t)
+	r.apply(hookproto.EventSessionStart, unknown)
+	if r.s.Project != "web" {
+		t.Errorf("project of a new session: %q", r.s.Project)
+	}
+}

@@ -4,6 +4,7 @@
 package domain
 
 import (
+	"path"
 	"slices"
 	"strconv"
 	"strings"
@@ -135,6 +136,9 @@ func ApplyEvent(s *Session, e hookproto.Event, now time.Time) (hookproto.Reply, 
 	if t.created {
 		s.StartedAt, s.State, s.StateSince = now, StateIdle, now
 		s.CWD, s.Project, s.Branch, s.Model = e.CWD, clip(e.Project), clip(e.Branch), clip(e.Model)
+		if s.Project == "" { // Git did not answer the client in time
+			s.Project = clip(path.Base(e.CWD))
+		}
 	}
 	stale := order(s, e)
 	s.LastEventAt = now
