@@ -33,7 +33,7 @@ CREATE TABLE sessions (
     finished_tools     TEXT    NOT NULL,
     turn_end_client_at INTEGER NOT NULL,
     turn_ended         INTEGER NOT NULL,
-    waiting_agent      TEXT    NOT NULL,
+    waits              TEXT    NOT NULL,
     tool_calls         INTEGER NOT NULL,
     calls_since_plan   INTEGER NOT NULL,
     background_tasks   INTEGER NOT NULL,

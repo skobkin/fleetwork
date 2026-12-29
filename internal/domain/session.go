@@ -40,6 +40,7 @@ const (
 	MaxTools         = 100
 	MaxFinishedTools = 64
 	MaxSubagents     = 200
+	MaxWaits         = 16
 	reminderAfter    = 8
 	maxFieldRunes    = 256
 )
@@ -111,7 +112,7 @@ type Session struct {
 	// Tool starts older than it arrived too late to matter.
 	TurnEndClientAt time.Time
 	TurnEnded       bool
-	WaitingAgent    string // the sub-agent a waiting session waits on, if any
+	Waits           []Wait // open questions; the session waits while there are any
 
 	ToolCalls       int // finished main-agent calls
 	CallsSincePlan  int
@@ -146,11 +147,14 @@ func ApplyEvent(s *Session, e hookproto.Event, now time.Time) (hookproto.Reply, 
 			s.CallsSincePlan++
 		}
 		s.finishTool(e.ToolUseID)
+		s.answer(e)
 	case hookproto.EventPermissionDenied:
 		s.finishTool(e.ToolUseID)
+		s.answer(e)
 	case hookproto.EventPreToolUse:
 		ignored = s.startIsObsolete(e)
-	case hookproto.EventStop, hookproto.EventStopFailure, hookproto.EventInterrupt, hookproto.EventSessionEnd:
+	case hookproto.EventUserPromptSubmit, hookproto.EventStop, hookproto.EventStopFailure, hookproto.EventInterrupt,
+		hookproto.EventSessionEnd:
 		if main && e.At.After(s.TurnEndClientAt) {
 			s.TurnEndClientAt = e.At
 		}
@@ -163,6 +167,12 @@ func ApplyEvent(s *Session, e hookproto.Event, now time.Time) (hookproto.Reply, 
 	default:
 		reply.Block = t.apply(e)
 	}
+	// A question overtaken by another event is still open, unless its turn is over.
+	late := stale && (e.Event == hookproto.EventNotification || main && e.At.Before(s.TurnEndClientAt) || s.subagentOver(e))
+	if asks(e) && !ignored && !late && s.State != StateEnded && s.addWait(e) {
+		s.StateSince = now
+	}
+	t.resolve()
 	if !stale {
 		s.noteClientTime(e)
 	}
@@ -194,6 +204,9 @@ func order(s *Session, e hookproto.Event) (stale bool) {
 	if s.LastClientAt.Sub(at) > clockJumpTolerance && !s.LastClientAt.IsZero() {
 		// The client's clock jumped back: forget times from the old clock.
 		s.LastClientAt, s.MainClientAt, s.TurnEndClientAt = time.Time{}, time.Time{}, time.Time{}
+		for i := range s.Waits {
+			s.Waits[i].At = time.Time{}
+		}
 		for i := range s.Subagents {
 			s.Subagents[i].LastClientAt, s.Subagents[i].EndedClientAt = time.Time{}, time.Time{}
 		}
@@ -292,7 +305,7 @@ func (t *transition) apply(e hookproto.Event) (block string) {
 	case hookproto.EventSessionStart:
 		if main && e.Source != "compact" {
 			t.endSubagents(e.At)
-			s.Tools, s.BackgroundTasks, s.BlockedThisTurn, s.TurnEnded = nil, 0, false, true
+			s.Tools, s.Waits, s.BackgroundTasks, s.BlockedThisTurn, s.TurnEnded = nil, nil, 0, false, true
 			s.State = StateIdle
 		}
 	case hookproto.EventUserPromptSubmit:
@@ -301,33 +314,19 @@ func (t *transition) apply(e hookproto.Event) (block string) {
 		}
 	case hookproto.EventPreToolUse:
 		t.noteWork(e)
-		if e.Tool == hookproto.ToolAskUserQuestion {
-			t.wait(e)
-		} else {
-			t.active(e)
-		}
+		t.active(e)
 	case hookproto.EventPostToolUse, hookproto.EventPostToolUseFailure, hookproto.EventPermissionDenied:
 		t.noteWork(e)
 		t.active(e)
 	case hookproto.EventPermissionRequest:
-		t.wait(e)
-	case hookproto.EventNotification:
-		switch e.Notification {
-		case "permission_prompt", "elicitation_dialog", "agent_needs_input":
-			t.wait(e)
-		}
+		t.touchSubagent(e, true)
 	case hookproto.EventSubagentStart:
 		if !main {
 			t.touchSubagent(e, true)
-			if !s.waitingOnOther(e.AgentID) {
-				s.State = StateWorking
-			}
+			s.State = StateWorking
 		}
 	case hookproto.EventSubagentStop:
 		t.endSubagent(e.AgentID, e.At)
-		if s.State == StateWaiting && s.WaitingAgent == e.AgentID {
-			s.State = StateWorking
-		}
 		t.settle()
 	case hookproto.EventStop:
 		if main {
@@ -338,13 +337,13 @@ func (t *transition) apply(e hookproto.Event) (block string) {
 		if main {
 			t.endSubagents(e.At)
 			s.clearTools("")
-			s.BackgroundTasks, s.TurnEnded = 0, true
+			s.Waits, s.BackgroundTasks, s.TurnEnded = nil, 0, true
 			s.State = StateIdle
 		}
 	case hookproto.EventSessionEnd:
 		if main {
 			t.endSubagents(e.At)
-			s.Tools, s.BackgroundTasks, s.TurnEnded = nil, 0, true
+			s.Tools, s.Waits, s.BackgroundTasks, s.TurnEnded = nil, nil, 0, true
 			s.State = StateEnded
 		}
 	}
@@ -359,9 +358,6 @@ func (t *transition) applyStale(e hookproto.Event) {
 	case e.AgentID == "" || t.s.State == StateEnded:
 	case e.Event == hookproto.EventSubagentStop:
 		t.endSubagent(e.AgentID, e.At)
-		if t.s.State == StateWaiting && t.s.WaitingAgent == e.AgentID {
-			t.s.State = StateWorking
-		}
 		t.settle()
 	default:
 		t.touchSubagent(e, false)
@@ -372,6 +368,7 @@ func (t *transition) newTurn() {
 	s := t.s
 	s.BlockedThisTurn, s.TurnEnded = false, false
 	s.clearTools("")
+	s.Waits = nil
 	if p := s.Plan; p != nil && p.Finished() {
 		p.WorkedAfter = true
 		if !p.Rearmed {
@@ -381,8 +378,12 @@ func (t *transition) newTurn() {
 	s.State = StateWorking
 }
 
-// noteWork remembers that the main agent went on after finishing its plan.
+// noteWork records that the main agent is using tools: it got its answer to any
+// unnamed question, and may be working past a finished plan.
 func (t *transition) noteWork(e hookproto.Event) {
+	if e.AgentID == "" {
+		t.s.answerUnnamed()
+	}
 	if p := t.s.Plan; e.AgentID == "" && p != nil && p.Finished() && !isPlanTool(e.Tool) {
 		p.WorkedAfter = true
 	}
@@ -395,36 +396,14 @@ func (t *transition) active(e hookproto.Event) {
 		s.TurnEnded = false
 	} else {
 		t.touchSubagent(e, true)
-		if s.waitingOnOther(e.AgentID) {
-			return
-		}
 	}
 	s.State = StateWorking
-}
-
-// wait handles a question to the user.
-func (t *transition) wait(e hookproto.Event) {
-	s := t.s
-	if e.AgentID != "" {
-		t.touchSubagent(e, true)
-	}
-	// A notification without an agent follows a sub-agent's permission request.
-	if s.State != StateWaiting || e.AgentID != "" || e.Event != hookproto.EventNotification {
-		s.WaitingAgent = e.AgentID
-	}
-	s.State, s.StateSince = StateWaiting, t.now
-}
-
-// waitingOnOther reports whether a sub-agent's activity must leave the session
-// waiting: somebody else still needs the user.
-func (s *Session) waitingOnOther(agentID string) bool {
-	return s.State == StateWaiting && s.WaitingAgent != agentID
 }
 
 func (t *transition) stop(e hookproto.Event) string {
 	s := t.s
 	s.clearTools("")
-	s.BackgroundTasks, s.TurnEnded = e.BackgroundTasks, true
+	s.Waits, s.BackgroundTasks, s.TurnEnded = nil, e.BackgroundTasks, true
 	if ids := s.inProgress(); len(ids) > 0 && !e.StopHookActive && !s.BlockedThisTurn &&
 		e.BackgroundTasks == 0 && !s.running() {
 		s.BlockedThisTurn, s.TurnEnded = true, false
@@ -495,6 +474,12 @@ func (s *Session) startIsObsolete(e hookproto.Event) bool {
 	if e.At.Before(s.TurnEndClientAt) {
 		return true
 	}
+
+	return s.subagentOver(e)
+}
+
+// subagentOver reports whether an event was sent before its sub-agent ended.
+func (s *Session) subagentOver(e hookproto.Event) bool {
 	a := s.subagent(e.AgentID)
 
 	return a != nil && a.EndedAt != nil && e.At.Before(a.EndedClientAt)
@@ -590,6 +575,7 @@ func (t *transition) endSubagent(id string, clientAt time.Time) {
 	at := t.now
 	a.EndedAt, a.EndedClientAt = &at, clientAt
 	t.s.clearTools(id)
+	t.s.Waits = slices.DeleteFunc(t.s.Waits, func(w Wait) bool { return w.AgentID == id })
 	t.add(ChangeSubagentEnded, map[string]string{"id": id})
 }
 
@@ -617,6 +603,7 @@ func Sweep(s *Session, now time.Time, idleEnd time.Duration) []Change {
 	}
 	if expired {
 		t.settle()
+		t.resolve()
 	}
 
 	silent := now.Sub(s.LastEventAt)
@@ -627,7 +614,7 @@ func Sweep(s *Session, now time.Time, idleEnd time.Duration) []Change {
 	}
 	resting := s.State == StateIdle || s.State == StateQuiet
 	if !busy && (resting && silent >= idleEnd || s.State == StateWaiting && silent >= WaitingEndAfter) {
-		s.State, s.Tools, s.BackgroundTasks = StateEnded, nil, 0
+		s.State, s.Tools, s.Waits, s.BackgroundTasks = StateEnded, nil, nil, 0
 	}
 
 	return t.commit("")
@@ -640,7 +627,7 @@ func End(s *Session, now time.Time) []Change {
 	}
 	t := begin(s, now)
 	t.endSubagents(time.Time{})
-	s.State, s.Tools, s.BackgroundTasks = StateEnded, nil, 0
+	s.State, s.Tools, s.Waits, s.BackgroundTasks = StateEnded, nil, nil, 0
 
 	return t.commit("")
 }

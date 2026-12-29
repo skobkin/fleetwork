@@ -175,9 +175,9 @@ func TestEventTable(t *testing.T) {
 	}
 	for _, from := range []State{StateIdle, StateWorking, StateWaiting, StateEnded} {
 		for _, row := range rows {
-			// A sub-agent starting in parallel must not hide a pending question.
+			// An unrelated tool or sub-agent must not hide a pending question.
 			want := row.want
-			if from == StateWaiting && row.event == hookproto.EventSubagentStart {
+			if from == StateWaiting && (row.name == "pre tool" || row.event == hookproto.EventSubagentStart) {
 				want = keep
 			}
 			r := in(t, from)

@@ -51,6 +51,7 @@ The **session** is the main entity; plans are an optional part of it. SQLite tab
 | ended | session end, `FW_IDLE_END_HOURS` (default 4) idle or quiet, or 24 h waiting |
 
 - **Silence** is measured from the last hook event the server received, by the server's clock.
+- **Questions:** the session waits while any question is open: a permission request, an `AskUserQuestion` or a dialog, of the main agent or a sub-agent. Each is closed when its own tool finishes or is denied or its agent stops, and all at a new turn, stop or end; other tools finishing meanwhile change nothing.
 - **Long tool calls:** a running tool keeps the session "working" for up to 2 h. Hooks can't tell a long build from a killed machine, so after 15 min without any event the card is shown as unconfirmed ("no signal for 22 min, running Bash") and looks clearly different from a live one.
 - **Background work:** if a turn ends while background tasks are still running, the session stays "working" (unconfirmed after 15 min) and the stop is not blocked. Claude Code lists such tasks in its stop event; Codex doesn't, so there the session becomes idle.
 - **Late events:** each event carries the client's start time, and an older event never overwrites a newer state of the same agent (the main agent or one sub-agent). Their hooks run separately, so times of different agents are not compared.

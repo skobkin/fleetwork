@@ -120,7 +120,7 @@ func rich(t *testing.T, s *Store, machineID int64) (int64, domain.Session) {
 		apply(hookproto.EventPostToolUse, func(e *hookproto.Event) { e.Tool, e.ToolUseID = "Read", "t0" })
 		apply(hookproto.EventPreToolUse, func(e *hookproto.Event) { e.Tool, e.ToolUseID = "Bash", "t1" })
 		apply(hookproto.EventStop, func(e *hookproto.Event) { e.BackgroundTasks = 2 })
-		apply(hookproto.EventPermissionRequest, func(e *hookproto.Event) { e.AgentID = "a1" })
+		apply(hookproto.EventPermissionRequest, func(e *hookproto.Event) { e.AgentID, e.Tool = "a1", "Bash" })
 		sess.Reminded = true
 		want = *sess
 		want.Plan = &domain.Plan{}
