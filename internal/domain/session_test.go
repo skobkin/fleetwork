@@ -336,7 +336,7 @@ func TestClearingTools(t *testing.T) {
 		return r
 	}
 	for event, want := range map[string][]string{
-		hookproto.EventUserPromptSubmit: {"s1", "s2"},
+		hookproto.EventUserPromptSubmit: nil,
 		hookproto.EventStop:             {"s1", "s2"},
 		hookproto.EventStopFailure:      nil,
 		hookproto.EventInterrupt:        nil,
@@ -421,7 +421,8 @@ func TestSubagents(t *testing.T) {
 	r.want(StateWorking)
 	r.apply(hookproto.EventSubagentStop, agent("a2"))
 	r.want(StateIdle)
-	// An interrupt ends them.
+	// An interrupt ends the ones the main agent waits for.
+	r.apply(hookproto.EventPreToolUse, tool("Agent"), use("call"))
 	r.apply(hookproto.EventSubagentStart, agent("a3"))
 	r.apply(hookproto.EventInterrupt)
 	if r.s.Subagents[2].EndedAt == nil {

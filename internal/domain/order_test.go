@@ -67,6 +67,7 @@ func TestLateSubagentEvents(t *testing.T) {
 	}
 
 	r = in(t, StateWorking)
+	r.pre("Agent", "call")
 	r.apply(hookproto.EventSubagentStart, agent("a1"))
 	before = sentAt(r.client().Add(10 * time.Millisecond))
 	r.apply(hookproto.EventInterrupt)

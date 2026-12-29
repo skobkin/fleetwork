@@ -33,6 +33,8 @@ const (
 	UnpinAfter         = 4 * time.Hour
 	WaitingEndAfter    = 24 * time.Hour
 	clockJumpTolerance = 5 * time.Minute
+	declinedAfter      = 3 * time.Second // between a question and a later call
+	asyncStartSlack    = 2 * time.Second // starts are sent in the background
 )
 
 // Bounds on what one session keeps.
@@ -72,6 +74,7 @@ type ToolInFlight struct {
 	AgentID   string // empty for the main agent
 	Name      string
 	StartedAt time.Time // server receive time
+	ClientAt  time.Time // client time of the start
 }
 
 // Subagent is a sub-agent of a session.
@@ -153,6 +156,7 @@ func ApplyEvent(s *Session, e hookproto.Event, now time.Time) (hookproto.Reply, 
 		s.answer(e)
 	case hookproto.EventPreToolUse:
 		ignored = s.startIsObsolete(e)
+		s.moveOn(e)
 	case hookproto.EventUserPromptSubmit, hookproto.EventStop, hookproto.EventStopFailure, hookproto.EventInterrupt,
 		hookproto.EventSessionEnd:
 		if main && e.At.After(s.TurnEndClientAt) {
@@ -206,6 +210,9 @@ func order(s *Session, e hookproto.Event) (stale bool) {
 		s.LastClientAt, s.MainClientAt, s.TurnEndClientAt = time.Time{}, time.Time{}, time.Time{}
 		for i := range s.Waits {
 			s.Waits[i].At = time.Time{}
+		}
+		for i := range s.Tools {
+			s.Tools[i].ClientAt = time.Time{}
 		}
 		for i := range s.Subagents {
 			s.Subagents[i].LastClientAt, s.Subagents[i].EndedClientAt = time.Time{}, time.Time{}
@@ -310,7 +317,7 @@ func (t *transition) apply(e hookproto.Event) (block string) {
 		}
 	case hookproto.EventUserPromptSubmit:
 		if main {
-			t.newTurn()
+			t.newTurn(e.At)
 		}
 	case hookproto.EventPreToolUse:
 		t.noteWork(e)
@@ -335,16 +342,14 @@ func (t *transition) apply(e hookproto.Event) (block string) {
 		t.touchSubagent(e, true)
 	case hookproto.EventStopFailure, hookproto.EventInterrupt:
 		if main {
-			// A sub-agent with an open question goes on: it still needs the user.
-			for _, a := range s.Subagents {
-				if !s.asking(a.ID) {
-					t.endSubagent(a.ID, e.At)
-				}
-			}
+			t.endForeground(e.At)
 			s.clearTools("")
 			s.clearWaits("")
 			s.BackgroundTasks, s.TurnEnded = 0, true
 			s.State = StateIdle
+			if s.running() {
+				s.State = StateWorking
+			}
 		}
 	case hookproto.EventSessionEnd:
 		if main {
@@ -370,9 +375,10 @@ func (t *transition) applyStale(e hookproto.Event) {
 	}
 }
 
-func (t *transition) newTurn() {
+func (t *transition) newTurn(clientAt time.Time) {
 	s := t.s
 	s.BlockedThisTurn, s.TurnEnded = false, false
+	t.endForeground(clientAt)
 	s.clearTools("")
 	s.clearWaits("")
 	if p := s.Plan; p != nil && p.Finished() {
@@ -498,7 +504,9 @@ func (s *Session) startTool(e hookproto.Event, now time.Time) {
 	if e.ToolUseID == "" || slices.ContainsFunc(s.Tools, func(t ToolInFlight) bool { return t.ID == e.ToolUseID }) {
 		return
 	}
-	s.Tools = append(s.Tools, ToolInFlight{ID: e.ToolUseID, AgentID: e.AgentID, Name: clip(e.Tool), StartedAt: now})
+	s.Tools = append(s.Tools, ToolInFlight{
+		ID: e.ToolUseID, AgentID: e.AgentID, Name: clip(e.Tool), StartedAt: now, ClientAt: e.At,
+	})
 	s.Tools = s.Tools[max(0, len(s.Tools)-MaxTools):]
 }
 
@@ -578,7 +586,15 @@ func (t *transition) touchSubagent(e hookproto.Event, revive bool) {
 
 func (t *transition) endSubagent(id string, clientAt time.Time) {
 	a := t.s.subagent(id)
-	if a == nil || a.EndedAt != nil {
+	if a == nil {
+		return
+	}
+	if a.EndedAt != nil {
+		// Events sent before the latest stop are still obsolete.
+		if clientAt.After(a.EndedClientAt) {
+			a.EndedClientAt = clientAt
+		}
+
 		return
 	}
 	at := t.now
@@ -591,6 +607,28 @@ func (t *transition) endSubagent(id string, clientAt time.Time) {
 func (t *transition) endSubagents(clientAt time.Time) {
 	for _, a := range t.s.Subagents {
 		t.endSubagent(a.ID, clientAt)
+	}
+}
+
+// endForeground ends the sub-agents the main agent is waiting for, which an
+// interrupt or a new prompt stops with it: those that started after a call to
+// spawn one that is still running. Others go on in the background. It must run
+// before the main agent's tools are cleared.
+func (t *transition) endForeground(clientAt time.Time) {
+	var since time.Time
+	for _, tool := range t.s.Tools {
+		spawns := tool.AgentID == "" && (tool.Name == "Agent" || tool.Name == "Task")
+		if spawns && (since.IsZero() || tool.StartedAt.Before(since)) {
+			since = tool.StartedAt
+		}
+	}
+	if since.IsZero() {
+		return
+	}
+	for _, a := range t.s.Subagents {
+		if a.EndedAt == nil && !a.StartedAt.Before(since.Add(-asyncStartSlack)) {
+			t.endSubagent(a.ID, clientAt)
+		}
 	}
 }
 
