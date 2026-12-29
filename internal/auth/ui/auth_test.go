@@ -497,19 +497,46 @@ func TestDevicesEnd(t *testing.T) {
 		t.Error("stale device kept")
 	}
 
-	c.Add(time.Hour)
-	d := deviceCookie(t, login{password: password, addr: "203.0.113.9"}.do(a))
+}
+
+// An attack may be the reason for a new password: the owner's browser must
+// still be known afterwards.
+func TestDevicesSurviveAPasswordChange(t *testing.T) {
+	store, c := newStore(t), newClock()
+	cfg := config(t)
+	first := login{password: password, addr: "203.0.113.9"}.do(newAuth(t, store, cfg, c))
+	session, d := sessionCookie(t, first), deviceCookie(t, first)
 	cfg.PasswordHash = cheapHash(t, "another")
-	a = newAuth(t, store, cfg, c)
-	if _, err := store.UIDevice(t.Context(), sha256.Sum256([]byte(d.Value))); err == nil {
-		t.Error("the device survived a password change")
+	a := newAuth(t, store, cfg, c)
+	if get(a, session) != 401 {
+		t.Error("the session survived")
 	}
+	fill(t, a, 300)
+	// The cookie is only a limit of its own, not a password.
+	if w := (login{password: password}).do(a, d); w.Code != 401 {
+		t.Errorf("old password with the device: %d", w.Code)
+	}
+	if w := (login{password: "another"}).do(a, d); w.Code != 204 || deviceCookie(t, w).Value != d.Value {
+		t.Errorf("known device: %d", w.Code)
+	}
+}
+
+// A restart is the way in for a new browser during an attack.
+func TestRestartClearsTheLoginLimits(t *testing.T) {
+	store, c := newStore(t), newClock()
+	cfg := config(t)
+	a := newAuth(t, store, cfg, c)
 	for range 5 {
 		login{password: "nope"}.do(a)
 	}
-	if w := (login{password: "another"}).do(a, d); w.Code != 429 {
-		t.Errorf("old device: %d", w.Code)
+	fill(t, a, 295)
+	for _, l := range []login{{password: password}, {password: password, addr: "203.0.113.1"}} {
+		if w := l.do(a); w.Code != 429 {
+			t.Fatalf("not limited: %d", w.Code)
+		}
 	}
+	a = newAuth(t, store, cfg, c)
+	signIn(t, a)
 }
 
 // Parallel logins must not all pass the limit check before one is counted.

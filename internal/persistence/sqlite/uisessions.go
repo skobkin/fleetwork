@@ -58,33 +58,29 @@ func (s *Store) DeleteUISessionsExceptFingerprint(ctx context.Context, fingerpri
 
 // UIDevice is a browser that has signed in before.
 type UIDevice struct {
-	Fingerprint string // of the password hash it signed in with
-	LastUsedAt  time.Time
+	LastUsedAt time.Time
 }
 
 // UIDevice finds a device by the hash of its token. Expiry is the caller's
 // concern.
 func (s *Store) UIDevice(ctx context.Context, tokenHash [32]byte) (UIDevice, error) {
-	var out UIDevice
 	var used int64
-	err := s.read.QueryRowContext(ctx,
-		"SELECT fingerprint, last_used_at FROM ui_devices WHERE token_hash = ?", tokenHash[:]).
-		Scan(&out.Fingerprint, &used)
+	err := s.read.QueryRowContext(ctx, "SELECT last_used_at FROM ui_devices WHERE token_hash = ?", tokenHash[:]).
+		Scan(&used)
 	if errors.Is(err, sql.ErrNoRows) {
 		return UIDevice{}, ErrNotFound
 	}
-	out.LastUsedAt = timeOf(used)
 
-	return out, err
+	return UIDevice{LastUsedAt: timeOf(used)}, err
 }
 
 // SaveUIDevice adds a device or records its use, and then drops all but the
 // keep most recently used ones.
-func (s *Store) SaveUIDevice(ctx context.Context, tokenHash [32]byte, fingerprint string, now time.Time, keep int) error {
+func (s *Store) SaveUIDevice(ctx context.Context, tokenHash [32]byte, now time.Time, keep int) error {
 	return s.transaction(ctx, func(tx *sql.Tx) error {
-		if _, err := tx.ExecContext(ctx, `INSERT INTO ui_devices (token_hash, fingerprint, last_used_at) VALUES (?, ?, ?)
-			ON CONFLICT (token_hash) DO UPDATE SET fingerprint = excluded.fingerprint, last_used_at = excluded.last_used_at`,
-			tokenHash[:], fingerprint, nanos(now)); err != nil {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO ui_devices (token_hash, last_used_at) VALUES (?, ?)
+			ON CONFLICT (token_hash) DO UPDATE SET last_used_at = excluded.last_used_at`,
+			tokenHash[:], nanos(now)); err != nil {
 			return err
 		}
 		_, err := tx.ExecContext(ctx, `DELETE FROM ui_devices WHERE token_hash NOT IN
@@ -92,13 +88,6 @@ func (s *Store) SaveUIDevice(ctx context.Context, tokenHash [32]byte, fingerprin
 
 		return err
 	})
-}
-
-// DeleteUIDevicesExceptFingerprint removes the devices of other passwords.
-func (s *Store) DeleteUIDevicesExceptFingerprint(ctx context.Context, fingerprint string) error {
-	_, err := s.write.ExecContext(ctx, "DELETE FROM ui_devices WHERE fingerprint != ?", fingerprint)
-
-	return err
 }
 
 // DeleteUIDevicesUsedBy removes the devices not used after usedBy.

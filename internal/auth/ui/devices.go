@@ -11,7 +11,9 @@ import (
 )
 
 // A device is a browser that has signed in before. Its cookie gives it a login
-// limit of its own; it never replaces the password.
+// limit of its own; it never replaces the password. So it is kept when the
+// password changes: an attack may be the reason for the change, and the owner's
+// browser must get past it.
 const (
 	deviceAge  = 365 * 24 * time.Hour
 	maxDevices = 20
@@ -30,7 +32,7 @@ func (a *Auth) device(r *http.Request) ([32]byte, error) {
 		return [32]byte{}, nil
 	case err != nil:
 		return [32]byte{}, err
-	case d.Fingerprint != a.cfg.PasswordHash.Fingerprint() || a.clock().Sub(d.LastUsedAt) >= deviceAge:
+	case a.clock().Sub(d.LastUsedAt) >= deviceAge:
 		return [32]byte{}, nil
 	}
 
@@ -49,5 +51,5 @@ func (a *Auth) remember(ctx context.Context, r *http.Request, known [32]byte) (s
 		hash = sha256.Sum256([]byte(token))
 	}
 
-	return token, a.store.SaveUIDevice(ctx, hash, a.cfg.PasswordHash.Fingerprint(), a.clock(), maxDevices)
+	return token, a.store.SaveUIDevice(ctx, hash, a.clock(), maxDevices)
 }

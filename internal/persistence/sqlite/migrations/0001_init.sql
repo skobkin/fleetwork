@@ -109,6 +109,5 @@ CREATE TABLE ui_sessions (
 -- Browsers that have signed in before; see the login limits.
 CREATE TABLE ui_devices (
     token_hash   BLOB    PRIMARY KEY,
-    fingerprint  TEXT    NOT NULL,
     last_used_at INTEGER NOT NULL
 );

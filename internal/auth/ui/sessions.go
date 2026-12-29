@@ -38,8 +38,7 @@ type Store interface {
 	DeleteUISessionsExceptFingerprint(ctx context.Context, fingerprint string) (int64, error)
 	DeleteExpiredUISessions(ctx context.Context, seenBy, createdBy time.Time) (int64, error)
 	UIDevice(ctx context.Context, tokenHash [32]byte) (sqlite.UIDevice, error)
-	SaveUIDevice(ctx context.Context, tokenHash [32]byte, fingerprint string, now time.Time, keep int) error
-	DeleteUIDevicesExceptFingerprint(ctx context.Context, fingerprint string) error
+	SaveUIDevice(ctx context.Context, tokenHash [32]byte, now time.Time, keep int) error
 	DeleteUIDevicesUsedBy(ctx context.Context, usedBy time.Time) error
 }
 
@@ -83,9 +82,6 @@ func New(ctx context.Context, store Store, cfg Config, clock func() time.Time) (
 	}
 	if _, err := store.DeleteUISessionsExceptFingerprint(ctx, cfg.PasswordHash.Fingerprint()); err != nil {
 		return nil, fmt.Errorf("remove old UI sessions: %w", err)
-	}
-	if err := store.DeleteUIDevicesExceptFingerprint(ctx, cfg.PasswordHash.Fingerprint()); err != nil {
-		return nil, fmt.Errorf("remove old devices: %w", err)
 	}
 
 	return &Auth{
