@@ -84,7 +84,7 @@ MCP stamp fields added by the client to tool input: `_fw_session`, `_fw_agent`, 
 
 Errors are `application/problem+json` `{type, title, status, detail}`.
 
-WebSocket messages (server to client only): `{type:"snapshot", server_time, sessions}`, `{type:"session", server_time, session}`, `{type:"session_removed", id}`, `{type:"machines_changed"}`.
+WebSocket messages (server to client only): `{type:"snapshot", server_time, sessions}`, `{type:"session", server_time, session}`, `{type:"session_removed", id}`, `{type:"machines_changed"}`, `{type:"ping", server_time}` (every 25 s to every client; the browser reconnects after 70 s without any message). The server closes with code 4401 when the UI session ends.
 
 ```ts
 type Summary = {
@@ -232,13 +232,13 @@ type Notifier interface { SessionChanged(id int64); SessionsRemoved(ids []int64)
 
 **Produces:** `ui.New(store, cfg, clock) *Auth` with `Login`, `Logout` handlers, `Require` middleware and `Watch(token) <-chan struct{}` (closed on logout or expiry); `ws.NewHub(…)` implementing `fleet.Notifier`.
 
-- [ ] Login tests: 5 failures per client address per 15 min, then 429 with `Retry-After`; 30 per 15 min overall; the limit applies before hashing; one hash at a time, waiting at most 5 s, then 503; a correct login resets the address.
-- [ ] Session tests: cookie `__Host-fleetwork` with `Secure`, `HttpOnly`, `SameSite=Strict`, `Path=/` (`fleetwork` without `Secure` only for loopback `http`); only the SHA-256 is stored; idle and absolute expiry; a new password hash removes all sessions at startup.
-- [ ] Origin tests: state-changing requests and the WebSocket need `Origin` equal to `FW_PUBLIC_URL`; missing or foreign gives 403.
-- [ ] REST tests for each endpoint, with `oastest` checking every response against the OpenAPI file; key responses are `no-store`; history pages do not repeat or skip.
-- [ ] Hub tests: snapshot first, then changes; no change lost between snapshot and subscription; a slow client is dropped; the socket closes on logout and expiry; client messages close the socket.
-- [ ] Swagger UI: vendor `swagger-ui-dist` with its licence and notice; its page may add only `img-src data:` to the CSP.
-- [ ] Implement, run the Go checks, commit in logical steps.
+- [x] Login tests: 5 failures per client address per 15 min, then 429 with `Retry-After`; 30 per 15 min overall; the limit applies before hashing; one hash at a time, waiting at most 5 s, then 503; a correct login resets the address.
+- [x] Session tests: cookie `__Host-fleetwork` with `Secure`, `HttpOnly`, `SameSite=Strict`, `Path=/` (`fleetwork` without `Secure` only for loopback `http`); only the SHA-256 is stored; idle and absolute expiry; a new password hash removes all sessions at startup.
+- [x] Origin tests: state-changing requests and the WebSocket need `Origin` equal to `FW_PUBLIC_URL`; missing or foreign gives 403.
+- [x] REST tests for each endpoint, with `oastest` checking every response against the OpenAPI file; key responses are `no-store`; history pages do not repeat or skip.
+- [x] Hub tests: snapshot first, then changes; no change lost between snapshot and subscription; a slow client is dropped; the socket closes on logout and expiry; client messages close the socket.
+- [x] Swagger UI: vendor `swagger-ui-dist` with its licence and notice; its page may add only `img-src data:` to the CSP.
+- [x] Implement, run the Go checks, commit in logical steps.
 
 ### Task 7 (C): Frontend
 
