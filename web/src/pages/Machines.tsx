@@ -8,6 +8,10 @@ import { useNow } from '../lib/useNow'
 import { useFleet } from '../stores/fleet'
 import { useAuth } from '../stores/session'
 
+// A question takes no yes this soon: the button may have appeared under a
+// finger or pointer that is still tapping twice.
+const readFor = 500
+
 // Nothing announces that a machine was used or that its sessions changed.
 const refreshEvery = 60_000
 
@@ -43,6 +47,11 @@ function MachineRow({ machine: m, now, busy, onReplace, onRevoke, onDelete }: Ro
   // The safe answer takes the focus, so that a held Enter confirms nothing.
   const keep = useRef<HTMLButtonElement>(null)
   useEffect(() => keep.current?.focus(), [asking])
+  const askedAt = useRef(0)
+  const ask = (question: keyof typeof questions): void => {
+    askedAt.current = performance.now()
+    setAsking(question)
+  }
 
   // The buttons pressed are about to go or be disabled, so the row takes the
   // focus. A new key then takes it for its heading.
@@ -80,26 +89,32 @@ function MachineRow({ machine: m, now, busy, onReplace, onRevoke, onDelete }: Ro
       </p>
       {asking === null ? (
         <p class="actions">
-          <button type="button" disabled={busy} onClick={() => (revoked ? answer(onReplace) : setAsking('replace'))}>
+          <button type="button" disabled={busy} onClick={() => (revoked ? answer(onReplace) : ask('replace'))}>
             {revoked ? 'Create new key' : 'Replace key'}
           </button>
           {!revoked && (
-            <button type="button" class="danger" disabled={busy} onClick={() => setAsking('revoke')}>
+            <button type="button" class="danger" disabled={busy} onClick={() => ask('revoke')}>
               Revoke key
             </button>
           )}
-          <button type="button" class="danger" disabled={busy} onClick={() => setAsking('delete')}>
+          <button type="button" class="danger" disabled={busy} onClick={() => ask('delete')}>
             Delete machine
           </button>
         </p>
       ) : (
         <div class="actions">
           <p>{questions[asking].text}</p>
-          <button type="button" class="danger" disabled={busy} onClick={() => answer(actions[asking])}>
-            {questions[asking].yes}
-          </button>
           <button ref={keep} type="button" onClick={() => answer()}>
             {questions[asking].no}
+          </button>
+          {/* Ignored for a moment rather than disabled, which would be read out and seen to flicker. */}
+          <button
+            type="button"
+            class="danger"
+            disabled={busy}
+            onClick={() => performance.now() - askedAt.current >= readFor && answer(actions[asking])}
+          >
+            {questions[asking].yes}
           </button>
         </div>
       )}

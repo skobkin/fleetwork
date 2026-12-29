@@ -826,6 +826,45 @@ describe('a new server version', () => {
 })
 
 describe('machines', () => {
+  let skipped = 0
+  /** Lets the time pass that a question waits before it takes a yes. */
+  const later = (): void => {
+    skipped += 600
+  }
+  beforeEach(() => {
+    const now = performance.now.bind(performance)
+    vi.spyOn(performance, 'now').mockImplementation(() => now() + skipped)
+  })
+
+  /** Clicks the confirming button as someone does who has read the question. */
+  const confirm = (row: HTMLElement, name: string): void => {
+    later()
+    fireEvent.click(within(row).getByRole('button', { name }))
+  }
+
+  it.each([
+    ['Replace key', 'Keep the key', 'Yes, replace', 'POST /api/v1/machines/2/key'],
+    ['Revoke key', 'Keep the key', 'Yes, revoke', 'DELETE /api/v1/machines/2/key'],
+    ['Delete machine', 'Keep the machine', 'Yes, delete', 'DELETE /api/v1/machines/2']
+  ])('does not let a double tap on "%s" confirm it', async (start, safe, yes, call) => {
+    replies[call] = () => (call.startsWith('POST') ? [200, machineKey] : [204, null])
+    await open('/machines')
+    const row = (await screen.findByRole('heading', { name: 'dev-vm' })).closest('li')!
+    fireEvent.click(within(row).getByRole('button', { name: start }))
+    const button = within(row).getByRole<HTMLButtonElement>('button', { name: yes })
+    fireEvent.click(button)
+    // Nothing happens, and the question stays as it was, the button alive.
+    expect(calls).not.toContain(call)
+    expect(button.isConnected).toBe(true)
+    expect(button.disabled).toBe(false)
+    expect(button.hasAttribute('aria-disabled')).toBe(false)
+    // The safe answer comes first.
+    const answers = within(row).getAllByRole('button').map((b) => b.textContent)
+    expect(answers).toEqual([safe, yes])
+    later()
+    fireEvent.click(button)
+    await waitFor(() => expect(calls).toContain(call))
+  })
   it('shows the new key with setup commands, until the page is left', async () => {
     await open('/machines')
     fireEvent.input(await screen.findByLabelText('Machine name'), { target: { value: 'dev-vm' } })
@@ -860,7 +899,7 @@ describe('machines', () => {
     replies['POST /api/v1/machines/2/key'] = () => [200, machineKey]
     const row = await openRow('dev-vm')
     fireEvent.click(within(row).getByRole('button', { name: 'Replace key' }))
-    fireEvent.click(within(row).getByRole('button', { name: 'Yes, replace' }))
+    confirm(row, 'Yes, replace')
 
     const heading = await screen.findByRole('heading', { name: 'Key for dev-vm' })
     await focused(() => heading)
@@ -893,7 +932,7 @@ describe('machines', () => {
     replies['DELETE /api/v1/machines/2/key'] = () => [204, null]
     const row = await openRow('dev-vm')
     fireEvent.click(within(row).getByRole('button', { name: 'Revoke key' }))
-    fireEvent.click(within(row).getByRole('button', { name: 'Yes, revoke' }))
+    confirm(row, 'Yes, revoke')
     await waitFor(() => expect(calls).toContain('DELETE /api/v1/machines/2/key'))
     await focused(() => row)
   })
@@ -971,7 +1010,7 @@ describe('machines', () => {
     const start = within(row).getByRole<HTMLButtonElement>('button', { name: 'Delete machine' })
     await waitFor(() => expect(start.disabled).toBe(false))
     fireEvent.click(start)
-    fireEvent.click(within(row).getByRole('button', { name: 'Yes, delete' }))
+    confirm(row, 'Yes, delete')
     await waitFor(() => expect(screen.queryByRole('heading', { name })).toBeNull())
   }
 
@@ -992,7 +1031,7 @@ describe('machines', () => {
     replies['POST /api/v1/machines/2/key'] = () => [200, machineKey]
     const row = await openRow('dev-vm')
     fireEvent.click(within(row).getByRole('button', { name: 'Replace key' }))
-    fireEvent.click(within(row).getByRole('button', { name: 'Yes, replace' }))
+    confirm(row, 'Yes, replace')
     await screen.findByText(machineKey.key)
     await remove('dev-vm')
     await waitFor(() => expect(document.body.textContent).not.toContain(machineKey.key))
@@ -1002,7 +1041,7 @@ describe('machines', () => {
     replies['POST /api/v1/machines/2/key'] = () => [200, machineKey]
     const row = await openRow('dev-vm')
     fireEvent.click(within(row).getByRole('button', { name: 'Replace key' }))
-    fireEvent.click(within(row).getByRole('button', { name: 'Yes, replace' }))
+    confirm(row, 'Yes, replace')
     await screen.findByText(machineKey.key)
     const setup = screen.getByRole('region', { name: 'Key for dev-vm' })
     expect(setup.textContent).toContain('Download the client from the releases page: version v1.0.0 or newer')
@@ -1035,7 +1074,7 @@ describe('machines', () => {
     const row = (await screen.findByRole('heading', { name: 'dev-vm' })).closest('li')!
     fireEvent.click(within(row).getByRole('button', { name: 'Revoke key' }))
     expect(calls).not.toContain('DELETE /api/v1/machines/2/key')
-    fireEvent.click(within(row).getByRole('button', { name: 'Yes, revoke' }))
+    confirm(row, 'Yes, revoke')
     await waitFor(() => expect(calls).toContain('DELETE /api/v1/machines/2/key'))
   })
 
