@@ -23,7 +23,8 @@ RUN npm run build
 FROM --platform=$BUILDPLATFORM golang:${GO_VERSION}-alpine${ALPINE_VERSION} AS build
 ARG TARGETOS
 ARG TARGETARCH
-# The release tag, such as 0.1.0: the web interface links to that release.
+# The release tag, such as 0.1.0: the web interface names it as the oldest client
+# to take, and offers a reload once the server has another one.
 ARG VERSION=dev
 ENV CGO_ENABLED=0 GOTOOLCHAIN=local
 WORKDIR /src

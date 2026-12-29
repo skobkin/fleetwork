@@ -42,8 +42,8 @@ Machines page.
 
 To build the image yourself, run
 `docker build --build-arg VERSION=0.1.0 -t fleetwork:local .` in a checkout of the
-release tag. The version is what the web interface uses to link to the matching
-client.
+release tag. The version is what the web interface names as the oldest client to
+take, and how an open page notices an update.
 
 ### Host name
 
