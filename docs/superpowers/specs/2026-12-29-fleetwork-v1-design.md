@@ -210,7 +210,6 @@ internal/apidocs, frontend/  OpenAPI, embedded assets
 web/                         Preact app
 plugin/                      hooks and skill for both harnesses
 .claude-plugin/marketplace.json
-docker-compose.example.yml, .env.dist
 .goreleaser.yaml, .woodpecker/  client and plugin archives; CI and release
 ```
 

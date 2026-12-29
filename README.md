@@ -20,35 +20,30 @@ checked with Claude Code 2.1.358 and Codex CLI 0.173.0.
 
 ## Deploying the server
 
-You need Docker with Compose, and Traefik attached to a Docker network. The
-example expects the network `traefik`, the entry point `websecure` and the
-certificate resolver `letsencrypt`; all three can be changed in `.env`.
+The [`fleetwork` stack](https://git.skobk.in/skobkin/docker-stacks/src/branch/master/fleetwork)
+in the `docker-stacks` repository is a complete example for Docker Compose, with
+or without Traefik. Its README covers the setup, backups and upgrades.
 
-1. Copy [docker-compose.example.yml](docker-compose.example.yml) to
-   `docker-compose.yml` and [.env.dist](.env.dist) to `.env`.
-2. [Create the password hash](#password-hash).
-3. In `.env`, set `FW_PUBLIC_URL`, `FW_PASSWORD_HASH`, `FLEETWORK_DOMAIN` and
-   [`FW_TRUSTED_PROXIES`](#trusted-proxies).
-4. Start it with `docker compose up -d`.
-5. Open your `FW_PUBLIC_URL`, sign in, and add a machine on the Machines page.
+For a setup of your own:
 
-The example publishes no port: only Traefik reaches the container. Without
-Traefik, put your own HTTPS reverse proxy in front of port 8080, with WebSocket
-forwarding.
+- The image is `skobkin/fleetwork`, also published as
+  `ghcr.io/skobkin/fleetwork`. Its tags are the release versions, such as
+  `0.1.0`, and `latest`.
+- The server listens on port 8080. Put an HTTPS reverse proxy with WebSocket
+  forwarding in front of it.
+- The container runs as uid 10001 and keeps its database in `/data`. A named
+  volume works as it is; give a bind-mounted directory to `10001:10001` first. To
+  back it up, stop the container and copy the whole directory.
+- Set at least `FW_PUBLIC_URL`, [`FW_PASSWORD_HASH`](#password-hash) and, behind a
+  proxy, [`FW_TRUSTED_PROXIES`](#trusted-proxies). See [all variables](#variables).
 
-The container runs as uid 10001 and keeps its database in `/data`. A named volume
-works as it is; give a bind-mounted directory to `10001:10001` first. To back it
-up, stop the container and copy the whole directory.
+Once it runs, open your `FW_PUBLIC_URL`, sign in, and add a machine on the
+Machines page.
 
-The example runs `skobkin/fleetwork:latest`. To pin a release, set
-`FLEETWORK_IMAGE` to its tag, which has no leading `v`: release `v0.1.0` is the
-image `skobkin/fleetwork:0.1.0`.
-
-To update, change that tag if you set one and run
-`docker compose pull && docker compose up -d`. To build the image
-yourself, run `docker build --build-arg VERSION=v0.1.0 -t fleetwork:local .` in
-a checkout of the release tag. The version is what the web interface uses to link
-to the matching client.
+To build the image yourself, run
+`docker build --build-arg VERSION=0.1.0 -t fleetwork:local .` in a checkout of the
+release tag. The version is what the web interface uses to link to the matching
+client.
 
 ### Host name
 
@@ -61,10 +56,10 @@ same name that speak plain `http` would stop loading.
 
 The server believes the `X-Forwarded-For` header of the addresses in
 `FW_TRUSTED_PROXIES`, and limits failed logins by the address it names. Trust
-only Traefik: if you trust the whole subnet of a shared network, any other
+only your proxy: if you trust the whole subnet of a shared network, any other
 container on it can fake the header and get around the limits.
 
-Either give Fleetwork and Traefik a network of their own:
+With Traefik in Docker, either give it and Fleetwork a network of their own:
 
 ```sh
 docker network create fleetwork-proxy
@@ -73,9 +68,10 @@ docker network inspect fleetwork-proxy \
     --format '{{range $i, $c := .IPAM.Config}}{{if $i}},{{end}}{{$c.Subnet}}{{end}}'
 ```
 
-Then set `TRAEFIK_NETWORK=fleetwork-proxy` in `.env` and put the printed subnet
-into `FW_TRUSTED_PROXIES`. Recreating the Traefik container drops a connection
-made by hand, so add the network to Traefik's own Compose file as well.
+Then attach Fleetwork to that network too (in the example stack, set
+`TRAEFIK_NETWORK=fleetwork-proxy` in `.env`) and put the printed subnet into
+`FW_TRUSTED_PROXIES`. Recreating the Traefik container drops a connection made by
+hand, so add the network to Traefik's own Compose file as well.
 
 Or give Traefik a fixed address on the shared network (`ipv4_address` in its
 Compose file) and set `FW_TRUSTED_PROXIES` to that address alone.
@@ -101,8 +97,9 @@ It asks for a password and prints a line such as:
 FW_PASSWORD_HASH='$argon2id$v=19$m=65536,t=3,p=4$...'
 ```
 
-Put the whole line into `.env`. **Keep the single quotes.** Without them Compose
-treats the `$` signs as variables and the server gets a broken hash.
+Put the whole line into the `.env` file of your Compose project. **Keep the
+single quotes.** Without them Compose treats the `$` signs as variables and the
+server gets a broken hash.
 
 Instead of the variable, `FW_PASSWORD_HASH_FILE` can name a mounted file that
 holds either the line or the bare hash, readable by uid 10001. Changing the

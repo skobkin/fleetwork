@@ -31,7 +31,7 @@ npm ci && npm run lint && npm run typecheck && npm run test && npm run build
 ## Rules
 
 - Settings are `FW_` environment variables only. A new one goes into
-  `internal/config`, `.env.dist` and the table in README.md.
+  `internal/config` and the table in README.md.
 - Secrets never appear in logs or errors.
 - `fleetwork-client` uses only the standard library and `internal/hookproto`.
 - No prompt text, tool input or output, or agent message leaves the client.
