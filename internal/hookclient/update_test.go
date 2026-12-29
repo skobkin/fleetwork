@@ -864,6 +864,56 @@ func TestUpdateThroughASymlink(t *testing.T) {
 	}
 }
 
+func TestUpdateKeepsTheOwner(t *testing.T) {
+	uid, gid := os.Geteuid(), 12345
+	if uid == 0 {
+		uid = 12345
+	} else {
+		groups, err := os.Getgroups()
+		if err != nil {
+			t.Fatal(err)
+		}
+		i := slices.IndexFunc(groups, func(g int) bool { return g != os.Getegid() })
+		if i < 0 {
+			t.Skip("needs root or a second group")
+		}
+		gid = groups[i]
+	}
+	s := newUpdateSetup(t)
+	if err := os.Chown(s.bin, uid, gid); err != nil {
+		t.Skip(err)
+	}
+	if out, err := s.update(); err != nil {
+		t.Fatalf("%q %v", out, err)
+	}
+	s.expectClient(t, newVersion)
+	info, err := os.Stat(s.bin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st, ok := info.Sys().(*syscall.Stat_t); !ok || int(st.Uid) != uid || int(st.Gid) != gid || info.Mode().Perm() != 0o750 {
+		t.Errorf("owner and mode: %+v, want %d:%d", info.Sys(), uid, gid)
+	}
+}
+
+func TestLosesAccess(t *testing.T) {
+	for _, c := range []struct {
+		mode               fs.FileMode
+		owner, group, want bool
+	}{
+		{0o755, true, true, false},
+		{0o700, true, false, true},
+		{0o700, false, true, false},
+		{0o750, false, true, true},
+		{0o711, true, false, true},
+		{0o775, true, true, false},
+	} {
+		if got := losesAccess(c.mode, c.owner, c.group); got != c.want {
+			t.Errorf("%o %v %v: %v", c.mode, c.owner, c.group, got)
+		}
+	}
+}
+
 // The harness reads the hook's output to its end, which the update must not
 // hold open.
 func TestHookEndsWhileTheUpdateRuns(t *testing.T) {

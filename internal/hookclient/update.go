@@ -55,6 +55,7 @@ const (
 	errInstalled failure = "the installed client did not report its version"
 	errWritable  failure = "the client's directory is not writable"
 	errNoRelease failure = "this build has no release address"
+	errOwner     failure = "the client belongs to another user or group, who could no longer run it"
 	errNewClient failure = "the downloaded client did not report the new version"
 	errReplace   failure = "the client could not be replaced"
 )
@@ -330,6 +331,9 @@ func install(ctx context.Context, env Env, target [3]int, version string) error 
 	if err := download(ctx, env, exe, next, version); err != nil {
 		return err
 	}
+	if err := keepOwner(exe, next); err != nil {
+		return err
+	}
 	got, err := versionOf(ctx, env, next)
 	if err != nil || strings.TrimPrefix(got, "v") != version {
 		return errNewClient
@@ -454,6 +458,43 @@ func download(ctx context.Context, env Env, exe, next, version string) error {
 	_, err = updater.Apply(ctx, updates.Result{Status: updates.StatusUpdateAvailable, Latest: release})
 
 	return err
+}
+
+// keepOwner gives next the owner and group of exe. The mode alone is not enough:
+// a private client updated by root would no longer run for its user. Where that
+// is not allowed, it fails if somebody would lose access.
+func keepOwner(exe, next string) error {
+	from, err := os.Stat(exe)
+	if err != nil {
+		return errOwnPath
+	}
+	to, err := os.Stat(next)
+	if err != nil {
+		return errOwner
+	}
+	have, hok := from.Sys().(*syscall.Stat_t)
+	got, gok := to.Sys().(*syscall.Stat_t)
+	if !hok || !gok {
+		return errOwner
+	}
+	owner, group := have.Uid != got.Uid, have.Gid != got.Gid
+	if (!owner && !group) || os.Lchown(next, int(have.Uid), int(have.Gid)) == nil {
+		return nil
+	}
+	if losesAccess(from.Mode(), owner, group) {
+		return errOwner
+	}
+
+	return nil
+}
+
+// losesAccess says whether the old owner or group could read or run a client
+// of this mode, but cannot as anybody else.
+func losesAccess(mode fs.FileMode, owner, group bool) bool {
+	const use = 0o5
+	others := mode & use
+
+	return (owner && mode>>6&use&^others != 0) || (group && mode>>3&use&^others != 0)
 }
 
 // reason says in our own words why an update failed. The errors' own messages
