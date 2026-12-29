@@ -27,13 +27,14 @@ export function StateIcon({ kind }: { kind: Kind }) {
   )
 }
 
-export function StateTag({ status }: { status: Status }) {
+export function StateTag({ status, work }: { status: Status; work?: string }) {
   return (
     <p class="state" data-kind={status.kind}>
       <strong>
         <StateIcon kind={status.kind} />
         {status.label}
       </strong>{' '}
+      {work && <span class="work">{work}</span>}{' '}
       {status.detail && <span>{status.detail}</span>}
     </p>
   )

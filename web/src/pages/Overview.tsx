@@ -1,3 +1,5 @@
+import { useState } from 'preact/hooks'
+
 import type { Summary } from '../api/types'
 import { Link } from '../components/Link'
 import { SessionRow } from '../components/SessionRow'
@@ -11,6 +13,8 @@ import { useFleet } from '../stores/fleet'
 import { usePrefs } from '../stores/prefs'
 
 const tallied: Kind[] = ['waiting', 'working', 'nosignal', 'finished', 'idle', 'quiet']
+
+const tallyLabel = (kind: Kind): string => (kind === 'waiting' ? 'Waiting' : kindLabels[kind])
 
 /** How many sessions are in each state. Each number also filters by its state. */
 function Tally({ sessions }: { sessions: Summary[] }) {
@@ -28,12 +32,13 @@ function Tally({ sessions }: { sessions: Summary[] }) {
             data-kind={kind}
             data-empty={count === 0}
             aria-pressed={state === kind}
+            title={tallyLabel(kind)}
             onClick={() => set({ state: state === kind ? '' : kind })}
           >
             <b>{count}</b>
             <span>
               <StateIcon kind={kind} />
-              {kind === 'waiting' ? 'Waiting' : kindLabels[kind]}
+              <span class="label">{tallyLabel(kind)}</span>
             </span>
           </button>
         )
@@ -76,13 +81,41 @@ function options(all: string, chosen: string, entries: [string, string][]): Opti
 }
 
 const filtering = (f: typeof noFilter): boolean =>
-  f.state !== '' || f.machine !== '' || f.project !== '' || f.harness !== '' || f.query !== '' || f.withPlan
+  f.state !== '' || behindButton(f) > 0
 
-function Controls({ sessions }: { sessions: Summary[] }) {
+/** How many filters are among the controls, which a phone hides. */
+const behindButton = (f: typeof noFilter): number =>
+  [f.query.trim() !== '', f.machine !== '', f.project !== '', f.harness !== '', f.withPlan].filter(Boolean).length
+
+const controlsID = 'filter-controls'
+
+/** Shows and hides the controls on a phone; wide screens always show them. */
+function FilterButton({ active, open, onClick }: { active: number; open: boolean; onClick: () => void }) {
+  const name = active > 0 ? `Filters, ${active} active` : 'Filters'
+
+  return (
+    <button
+      type="button"
+      class="filter-button"
+      aria-label={name}
+      title={name}
+      aria-expanded={open}
+      aria-controls={controlsID}
+      onClick={onClick}
+    >
+      <svg class="icon" viewBox="0 0 16 16" width="18" height="18" fill="currentColor" aria-hidden="true">
+        <path d="M1 2h14L10 8.500V14l-4-2V8.500Z" />
+      </svg>
+      {active > 0 && <b>{active}</b>}
+    </button>
+  )
+}
+
+function Controls({ sessions, open }: { sessions: Summary[]; open: boolean }) {
   const p = usePrefs()
 
   return (
-    <div class="controls">
+    <div class="controls" id={controlsID} data-open={open}>
       <label class="search">
         Search goals
         <input type="search" value={p.query} onInput={(e) => p.set({ query: e.currentTarget.value })} />
@@ -157,6 +190,7 @@ export function Overview() {
   const byID = useFleet((s) => s.sessions)
   const prefs = usePrefs()
   const now = useNow()
+  const [controls, setControls] = useState(false)
 
   if (!loaded) {
     return <p class="empty">Waiting for the server.</p>
@@ -168,8 +202,11 @@ export function Overview() {
   return (
     <>
       <h1 class="visually-hidden">Overview</h1>
-      <Tally sessions={all} />
-      <Controls sessions={all} />
+      <div class="bar">
+        <Tally sessions={all} />
+        <FilterButton active={behindButton(prefs)} open={controls} onClick={() => setControls(!controls)} />
+      </div>
+      <Controls sessions={all} open={controls} />
       {all.length === 0 && (
         <p class="empty">
           No sessions are running. <Link href="/machines">Add a machine</Link>, then start Claude Code or Codex on it.
@@ -177,7 +214,7 @@ export function Overview() {
       )}
       {filtering(prefs) && all.length > 0 && (
         <p class="filtered">
-          Showing {shown.length} of {all.length}.{' '}
+          {prefs.state === '' ? 'Showing' : `${kindLabels[prefs.state]}: showing`} {shown.length} of {all.length}.{' '}
           <button type="button" class="link" onClick={() => prefs.set({ ...noFilter, itemText: prefs.itemText })}>
             Clear filters
           </button>
@@ -199,9 +236,20 @@ export function Overview() {
           <Rows sessions={g.sessions} now={now} />
         </section>
       ))}
+      {/* A new element for each case, or one closed under a state filter would stay closed. */}
       {minor.length > 0 && (
-        <details class="minor" open={prefs.state !== ''}>
-          <summary>Quick runs without a plan ({minor.length})</summary>
+        <details class="minor" key={prefs.state === '' ? 'stored' : 'filtered'} open={prefs.state !== '' || prefs.quickRuns}>
+          <summary
+            onClick={(e) => {
+              // Under a state filter the group opens and closes without a trace.
+              if (prefs.state === '') {
+                e.preventDefault()
+                prefs.set({ quickRuns: !prefs.quickRuns })
+              }
+            }}
+          >
+            Quick runs without a plan ({minor.length})
+          </summary>
           <Rows sessions={minor} now={now} />
         </details>
       )}

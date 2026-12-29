@@ -1,17 +1,19 @@
 import { useEffect, useRef, useState } from 'preact/hooks'
 
 import { api, ApiError } from '../api/client'
-import type { Detail, Item, ItemStatus, Plan, Subagent, Summary } from '../api/types'
+import type { Detail, Item, Plan, Subagent, Summary, TimelineEvent } from '../api/types'
 import { Badges } from '../components/Badges'
 import { CopyBlock } from '../components/CopyBlock'
+import { EventIcon } from '../components/EventIcon'
+import { Goal } from '../components/Goal'
 import { Meter } from '../components/Meter'
-import { PreviousPlan } from '../components/PreviousPlan'
 import { StateTag } from '../components/StateTag'
+import { StatusIcon } from '../components/StatusIcon'
 import { harnessNames } from '../lib/group'
-import { hasPlan, headline } from '../lib/plan'
+import { hasPlan } from '../lib/plan'
 import { resumeCommand } from '../lib/shell'
 import { describeStatus } from '../lib/status'
-import { ago, duration, stamp } from '../lib/time'
+import { ago, duration, since, stamp } from '../lib/time'
 import { describeEvent } from '../lib/timeline'
 import { useNow } from '../lib/useNow'
 import { useFleet } from '../stores/fleet'
@@ -106,14 +108,6 @@ function useDetail(id: number): Loaded & { retry: () => void } {
   return { ...result, retry: () => loader.current.now() }
 }
 
-const statusWords: Record<ItemStatus, string> = {
-  pending: 'To do',
-  in_progress: 'In progress',
-  blocked: 'Blocked',
-  done: 'Done',
-  cancelled: 'Cancelled'
-}
-
 function itemTime(item: Item, now: number): string {
   if (item.started_at && item.finished_at) {
     return `took ${duration(Date.parse(item.finished_at) - Date.parse(item.started_at))}`
@@ -122,7 +116,7 @@ function itemTime(item: Item, now: number): string {
     return ago(item.finished_at, now)
   }
   if (item.status === 'in_progress' && item.started_at) {
-    return `started ${ago(item.started_at, now)}`
+    return `${duration(since(item.started_at, now))} so far`
   }
 
   return item.status === 'pending' ? '' : `changed ${ago(item.changed_at, now)}`
@@ -133,7 +127,7 @@ function Items({ plan, now }: { plan: Plan; now: number }) {
     <ol class="items">
       {plan.items.map((item) => (
         <li key={item.id} data-status={item.status}>
-          <span class="item-status">{statusWords[item.status]}</span>
+          <StatusIcon status={item.status} />
           <div>
             {item.status === 'cancelled' ? (
               <s>
@@ -153,6 +147,103 @@ function Items({ plan, now }: { plan: Plan; now: number }) {
           </span>
         </li>
       ))}
+    </ol>
+  )
+}
+
+const planProgress = (plan: Plan): string => {
+  const done = plan.items.filter((i) => i.status === 'done').length
+
+  return `${done} of ${plan.items.filter((i) => i.status !== 'cancelled').length} done`
+}
+
+/** When a plan ended: when it was replaced, or when its last item finished. */
+const endedAt = (plan: Plan): string | null =>
+  plan.archived_at ??
+  plan.items.reduce<string | null>(
+    (last, i) => (i.finished_at && (!last || Date.parse(i.finished_at) > Date.parse(last)) ? i.finished_at : last),
+    null
+  )
+
+function Revision({ plan }: { plan: Plan }) {
+  return (
+    plan.reason !== '' && (
+      <p class="note">
+        Revised: <bdi>{plan.reason}</bdi>
+      </p>
+    )
+  )
+}
+
+/** The current plan, open, and the earlier ones, each of which unfolds. */
+function Plans({ plans, over, now }: { plans: Plan[]; over: boolean; now: number }) {
+  // A finished plan of an earlier task is not the current one.
+  const current = over ? undefined : plans.find((p) => p.status === 'current')
+  const earlier = plans.filter((p) => p !== current)
+
+  return (
+    <section aria-labelledby="plans-title">
+      <h2 id="plans-title">Plans</h2>
+      {current ? (
+        <div class="current-plan">
+          <h3>
+            <bdi>{current.goal}</bdi>
+          </h3>
+          <p class="note">{planProgress(current)}</p>
+          <Revision plan={current} />
+          <Items plan={current} now={now} />
+        </div>
+      ) : (
+        <p class="no-plan">No plan yet</p>
+      )}
+      {earlier.map((plan) => {
+        const ended = endedAt(plan)
+
+        return (
+          <details key={plan.id} class="earlier">
+            <summary>
+              <bdi>{plan.goal}</bdi>
+              <span class="earlier-facts">
+                <span>{planProgress(plan)}</span>
+                {ended && (
+                  <time dateTime={ended} title={stamp(ended)}>
+                    {ago(ended, now)}
+                  </time>
+                )}
+              </span>
+            </summary>
+            <Revision plan={plan} />
+            <Items plan={plan} now={now} />
+          </details>
+        )
+      })}
+    </section>
+  )
+}
+
+function Timeline({ events, plans, now }: { events: TimelineEvent[]; plans: Plan[]; now: number }) {
+  const texts = new Map(plans.flatMap((p) => p.items.map((i) => [i.id, i.text])))
+
+  return (
+    <ol class="plain timeline">
+      {events.map((event, i) => {
+        const time = ago(event.at, now)
+        const before = events[i - 1]
+        // Said once for neighbours, but there for each entry.
+        const repeated = before !== undefined && ago(before.at, now) === time
+
+        return (
+          <li key={event.id}>
+            <EventIcon event={event} />
+            <span class="when">
+              <time class={repeated ? 'visually-hidden' : undefined} dateTime={event.at} title={stamp(event.at)}>
+                {time}
+              </time>
+            </span>
+            <bdi>{describeEvent(event, texts)}</bdi>
+          </li>
+        )
+      })}
     </ol>
   )
 }
@@ -194,22 +285,31 @@ export function Details({ id }: { id: number }) {
   }
   // The live data is newer than what was fetched.
   const s: Summary = live ?? detail
-  const current = detail.plans.find((p) => p.status === 'current')
-  const earlier = detail.plans.filter((p) => p !== current)
   const command = resumeCommand(s.harness, s.cwd, s.harness_session_id)
+  // The goal line says that there is no plan.
+  const badges = s.badges.filter((b) => b !== 'no_plan')
 
   return (
     <article class="details" data-kind={describeStatus(s, now).kind}>
       {failed}
       <StateTag status={describeStatus(s, now)} />
-      <h1>
-        <bdi>{headline(s)}</bdi>
-      </h1>
-      <PreviousPlan session={s} />
+      <div class="title">
+        <h1>
+          <bdi>{s.project}</bdi>
+        </h1>
+        {s.branch && (
+          <span class="branch">
+            <bdi>{s.branch}</bdi>
+          </span>
+        )}
+      </div>
+      <Goal session={s} />
       {hasPlan(s) && <Meter counts={s.counts} />}
-      <p class="badges">
-        <Badges badges={s.badges} />
-      </p>
+      {badges.length > 0 && (
+        <p class="badges">
+          <Badges badges={badges} />
+        </p>
+      )}
       <dl class="facts">
         <dt>Machine</dt>
         <dd>
@@ -225,16 +325,14 @@ export function Details({ id }: { id: number }) {
             </>
           )}
         </dd>
-        <dt>Project</dt>
-        <dd>
-          <bdi>{s.project}</bdi>
-          {s.branch && (
-            <>
-              {' on '}
+        {s.branch && (
+          <>
+            <dt>Branch</dt>
+            <dd>
               <bdi>{s.branch}</bdi>
-            </>
-          )}
-        </dd>
+            </dd>
+          </>
+        )}
         <dt>Directory</dt>
         <dd class="path">
           <bdi>{s.cwd}</bdi>
@@ -251,33 +349,7 @@ export function Details({ id }: { id: number }) {
         <CopyBlock label="Resume this session" text={command} />
       )}
 
-      <h2>{s.plan_over ? 'Previous plan' : 'Plan'}</h2>
-      {current ? (
-        <>
-          {current.reason && (
-            <p class="note">
-              Revised: <bdi>{current.reason}</bdi>
-            </p>
-          )}
-          <Items plan={current} now={now} />
-        </>
-      ) : (
-        <p>The agent has not made a plan.</p>
-      )}
-
-      {earlier.length > 0 && (
-        <>
-          <h2>Earlier plans</h2>
-          {earlier.map((plan) => (
-            <details key={plan.id} class="earlier">
-              <summary>
-                <bdi>{plan.goal}</bdi>
-              </summary>
-              <Items plan={plan} now={now} />
-            </details>
-          ))}
-        </>
-      )}
+      <Plans plans={detail.plans} over={s.plan_over} now={now} />
 
       {detail.subagents.length > 0 && (
         <>
@@ -287,16 +359,7 @@ export function Details({ id }: { id: number }) {
       )}
 
       <h2>Timeline</h2>
-      <ol class="plain timeline">
-        {detail.events.map((event) => (
-          <li key={event.id}>
-            <time dateTime={event.at} title={stamp(event.at)}>
-              {ago(event.at, now)}
-            </time>
-            <bdi>{describeEvent(event)}</bdi>
-          </li>
-        ))}
-      </ol>
+      <Timeline events={detail.events} plans={detail.plans} now={now} />
     </article>
   )
 }

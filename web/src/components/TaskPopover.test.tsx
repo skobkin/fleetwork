@@ -1,0 +1,219 @@
+import { act, fireEvent, render, screen, within } from '@testing-library/preact'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+
+import type { Summary, SummaryItem } from '../api/types'
+import { items, session } from '../test/fixtures'
+import { closeTasks, TaskPopover } from './TaskPopover'
+
+const list: SummaryItem[] = [
+  { id: 'p1.1', text: 'Read the code', status: 'done', kind: '', started_at: null },
+  { id: 'p1.2', text: 'Write tests', status: 'in_progress', kind: '', started_at: '2026-12-29T11:48:00Z' },
+  { id: 'p1.3', text: 'Old idea', status: 'cancelled', kind: '', started_at: null }
+]
+const counts = { total: 2, done: 1, in_progress: 1, blocked: 0, pending: 0, cancelled: 1 }
+const now = Date.parse('2026-12-29T12:00:00Z')
+const one = (over: Partial<Summary> = {}): Summary => session({ goal: 'Add login', items: list, counts, ...over })
+
+const show = (s: Summary = one()) => render(<TaskPopover session={s} now={now} />)
+const button = (): HTMLElement => screen.getByRole('button', { name: 'Show tasks, 1 of 2 done, 1 in progress' })
+const popup = (): HTMLElement | null => screen.queryByRole('dialog')
+const wrapper = (): HTMLElement => button().parentElement!
+const wait = async (ms: number): Promise<void> => {
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(ms)
+  })
+}
+const enter = (el: HTMLElement, pointerType = 'mouse') => fireEvent.pointerEnter(el, { pointerType })
+const leave = (el: HTMLElement, pointerType = 'mouse') => fireEvent.pointerLeave(el, { pointerType })
+const click = (el: HTMLElement, pointerType = 'mouse') => {
+  fireEvent.pointerDown(el, { pointerType })
+  fireEvent.click(el, { detail: 1 })
+}
+/** jsdom has no notion of keyboard focus, so say which way it came. */
+const keyboardFocus = (el: HTMLElement, visible = true): void => {
+  const matches = el.matches.bind(el)
+  Object.defineProperty(el, 'matches', {
+    configurable: true,
+    value: (selector: string) => (selector === ':focus-visible' ? visible : matches(selector))
+  })
+  void act(() => el.focus())
+}
+
+beforeEach(() => {
+  vi.useFakeTimers()
+})
+
+afterEach(() => {
+  void act(() => closeTasks())
+})
+
+describe('TaskPopover', () => {
+  it('has no button without a current plan', () => {
+    show(one({ goal: null }))
+    expect(screen.queryByRole('button')).toBeNull()
+    show(one({ plan_over: true }))
+    expect(screen.queryByRole('button')).toBeNull()
+  })
+
+  it('opens after 150 ms of hover and closes 300 ms after leaving', async () => {
+    show()
+    expect(button().getAttribute('aria-expanded')).toBe('false')
+    enter(wrapper())
+    await wait(100)
+    expect(popup()).toBeNull()
+    await wait(100)
+    expect(button().getAttribute('aria-expanded')).toBe('true')
+    expect(popup()!.id).toBe(button().getAttribute('aria-controls'))
+    leave(wrapper())
+    await wait(200)
+    enter(wrapper())
+    await wait(500)
+    expect(popup()).not.toBeNull()
+    leave(wrapper())
+    await wait(350)
+    expect(popup()).toBeNull()
+  })
+
+  it('does not open for a pointer that only passes', async () => {
+    show()
+    enter(wrapper())
+    await wait(50)
+    leave(wrapper())
+    await wait(500)
+    expect(popup()).toBeNull()
+  })
+
+  it('pins on a click, and closes on a second one or a click elsewhere', async () => {
+    show()
+    enter(wrapper())
+    await wait(200)
+    click(button())
+    leave(wrapper())
+    await wait(500)
+    expect(popup()).not.toBeNull()
+    click(button())
+    expect(popup()).toBeNull()
+    click(button())
+    expect(popup()).not.toBeNull()
+    fireEvent.pointerDown(popup()!)
+    expect(popup()).not.toBeNull()
+    fireEvent.pointerDown(document.body)
+    expect(popup()).toBeNull()
+  })
+
+  it('opens on keyboard focus, pins with a key and closes with Esc', () => {
+    show()
+    keyboardFocus(button())
+    expect(popup()).not.toBeNull()
+    // Enter and Space click a button, with no pointer and no click count.
+    fireEvent.click(button())
+    fireEvent.blur(button())
+    expect(popup()).not.toBeNull()
+    fireEvent.keyDown(document.body, { key: 'Escape' })
+    expect(popup()).toBeNull()
+    expect(document.activeElement).toBe(button())
+  })
+
+  it('closes a popup opened by focus when the focus leaves', () => {
+    show()
+    keyboardFocus(button())
+    void act(() => button().blur())
+    expect(popup()).toBeNull()
+  })
+
+  it('does not open and close at once on a click that also focuses', () => {
+    show()
+    fireEvent.pointerDown(button(), { pointerType: 'mouse' })
+    keyboardFocus(button(), false)
+    fireEvent.click(button(), { detail: 1 })
+    expect(popup()).not.toBeNull()
+  })
+
+  it('keeps only one open', () => {
+    render(
+      <>
+        <TaskPopover session={one({ id: 1 })} now={now} />
+        <TaskPopover session={one({ id: 2 })} now={now} />
+      </>
+    )
+    const [a, b] = screen.getAllByRole('button')
+    click(a!)
+    click(b!)
+    expect(screen.getAllByRole('dialog')).toHaveLength(1)
+    expect([a!.getAttribute('aria-expanded'), b!.getAttribute('aria-expanded')]).toEqual(['false', 'true'])
+  })
+
+  it('lists the goal and every item in order, the current one with its time', () => {
+    const view = show()
+    click(button())
+    const box = popup()!
+    expect(box.textContent).toContain('Add login')
+    const rows = within(box).getAllByRole('listitem')
+    expect(rows.map((r) => r.textContent)).toEqual(['DoneRead the code', 'In progressWrite tests12 min', 'CancelledOld idea'])
+    expect(rows[1]!.dataset.status).toBe('in_progress')
+    expect(within(rows[2]!).getByText('Old idea').closest('s')).not.toBeNull()
+    view.rerender(<TaskPopover session={one({ items: items('New step') })} now={now} />)
+    expect(popup()!.textContent).toContain('New step')
+  })
+
+  it.each([
+    [700, 'auto', '100%'],
+    [100, '100%', 'auto']
+  ])('opens towards the room and stays on the screen, with the button %i px down', (top, wantTop, wantBottom) => {
+    vi.spyOn(document.documentElement, 'clientWidth', 'get').mockReturnValue(320)
+    vi.stubGlobal('innerHeight', 800)
+    vi.spyOn(Element.prototype, 'getBoundingClientRect').mockReturnValue(new DOMRect(10, top, 100, 44))
+    show()
+    click(button())
+    const box = popup()!
+    expect([box.style.top, box.style.bottom]).toEqual([wantTop, wantBottom])
+    // 8 px from the left edge of the screen, 304 wide; the wrapper is at 10.
+    expect([box.style.left, box.style.width]).toEqual(['-2px', '304px'])
+  })
+
+  it('stays open when the session is drawn elsewhere, and closes once it is gone', async () => {
+    const view = render(
+      <div>
+        <TaskPopover key="a" session={one()} now={now} />
+      </div>
+    )
+    click(button())
+    view.rerender(
+      <section>
+        <TaskPopover key="b" session={one()} now={now} />
+      </section>
+    )
+    await wait(0)
+    expect(popup()).not.toBeNull()
+    view.rerender(<section />)
+    await wait(0)
+    view.rerender(<TaskPopover session={one()} now={now} />)
+    expect(popup()).toBeNull()
+  })
+
+  it.each(['touch', 'pen'])('opens a sheet for a %s tap, and gives the focus back', async (pointerType) => {
+    show()
+    enter(wrapper(), pointerType)
+    await wait(500)
+    expect(popup()).toBeNull()
+    click(button(), pointerType)
+    const sheet = popup()!
+    expect(sheet.getAttribute('aria-modal')).toBe('true')
+    const close = within(sheet).getByRole('button', { name: 'Close' })
+    expect(document.activeElement).toBe(close)
+    expect(fireEvent.keyDown(close, { key: 'Tab' })).toBe(false)
+    fireEvent.click(close)
+    expect(popup()).toBeNull()
+    expect(document.activeElement).toBe(button())
+
+    click(button(), pointerType)
+    fireEvent.click(screen.getByTestId('backdrop'))
+    expect(popup()).toBeNull()
+    expect(document.activeElement).toBe(button())
+
+    click(button(), pointerType)
+    fireEvent.keyDown(document.activeElement!, { key: 'Escape' })
+    expect(popup()).toBeNull()
+    expect(document.activeElement).toBe(button())
+  })
+})

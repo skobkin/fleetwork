@@ -415,6 +415,11 @@ main > h1 {
   box-shadow: inset 0 0 0 3px var(--on-waiting);
 }
 
+/* Phones only. */
+.filter-button {
+  display: none;
+}
+
 .controls {
   display: flex;
   flex-wrap: wrap;
@@ -431,7 +436,10 @@ main > h1 {
 .strip {
   position: relative;
   display: grid;
-  grid-template-columns: 10rem minmax(0, 1fr) 13rem;
+  grid-template:
+    'state what far' 1fr
+    'state meta changed' auto
+    / 10rem minmax(0, 1fr) 13rem;
   margin-bottom: 0.375rem;
   border: 1px solid var(--line);
   border-radius: 8px;
@@ -461,6 +469,7 @@ main > h1 {
 }
 
 .strip > .state {
+  grid-area: state;
   display: flex;
   flex-direction: column;
   padding: 0.625rem 0.75rem;
@@ -475,9 +484,14 @@ main > h1 {
   color: var(--state);
 }
 
-.state span {
+.state > span {
   color: var(--soft);
   font-size: 0.8125rem;
+}
+
+.state > .work {
+  color: var(--text);
+  font-weight: 600;
 }
 
 .icon {
@@ -491,7 +505,7 @@ main > h1 {
 }
 
 .state[data-kind='waiting'] strong,
-.state[data-kind='waiting'] span {
+.state[data-kind='waiting'] > span {
   color: var(--on-waiting);
 }
 
@@ -504,7 +518,7 @@ main > h1 {
   );
 }
 
-.state[data-kind='nosignal'] span {
+.state[data-kind='nosignal'] > span {
   color: var(--text);
 }
 
@@ -513,7 +527,9 @@ main > h1 {
 }
 
 .what {
-  padding: 0.625rem 0.75rem;
+  grid-area: what;
+  min-width: 0;
+  padding: 0.625rem 0.75rem 0.125rem;
 }
 
 h3 a {
@@ -532,55 +548,223 @@ h3 a:hover {
   inset: 0;
 }
 
-.current {
+.title {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 0.625rem;
+}
+
+.title > * {
+  min-width: 0;
+}
+
+.branch {
+  color: var(--soft);
+  font-size: 0.8125rem;
+}
+
+.goal {
+  font-size: 0.9375rem;
+}
+
+.current,
+.tasks {
+  padding: 0;
+  list-style: none;
+}
+
+.current li {
   display: flex;
   align-items: baseline;
   gap: 0.375rem;
 }
 
-.current bdi {
+.current li > span:last-child {
   min-width: 0;
 }
 
-.current::before {
-  content: '';
-  flex: none;
-  border-block: 0.3em solid transparent;
-  border-left: 0.5em solid var(--soft);
-}
-
+.current .more,
 .subagents {
   color: var(--soft);
+}
+
+.status-icon {
+  display: inline-flex;
+  flex: none;
+  align-self: center;
+  justify-content: center;
+  width: 0.875rem;
+}
+
+/* Beside the first line of a text that wraps. */
+.current .status-icon,
+.tasks .status-icon {
+  align-self: flex-start;
+  align-items: center;
+  height: 1.45em;
+}
+
+.status-icon[data-status='pending'],
+.status-icon[data-status='cancelled'] {
+  color: var(--soft);
+}
+
+.status-icon[data-status='done'] {
+  color: var(--working);
+}
+
+.status-icon[data-status='blocked'] {
+  color: var(--nosignal);
 }
 
 .meta {
   display: flex;
   flex-wrap: wrap;
-  gap: 0.125rem 0.875rem;
+  gap: 0.125rem 0.375rem;
   color: var(--soft);
   font-size: 0.8125rem;
 }
 
-.meta .where {
-  color: var(--text);
+.meta > span:not(:last-child)::after {
+  content: ' ·';
+}
+
+.strip > .meta {
+  grid-area: meta;
+  align-self: end;
+  padding: 0 0.75rem 0.625rem;
 }
 
 .far {
+  grid-area: far;
   display: flex;
   flex-direction: column;
   align-items: flex-end;
   gap: 0.25rem;
-  padding: 0.625rem 0.75rem;
+  min-width: 0;
+  padding: 0.25rem 0.375rem 0;
   text-align: right;
 }
 
 .changed {
-  margin-top: auto;
+  grid-area: changed;
+  place-self: end end;
+  padding: 0 0.75rem 0.625rem;
   color: var(--soft);
   font-size: 0.8125rem;
 }
 
+/* The progress bar is a button that lists the tasks. */
+.popover {
+  position: relative;
+  width: 100%;
+}
+
+/* Above the link that covers the strip. */
+.progress-button {
+  position: relative;
+  z-index: 1;
+  width: 100%;
+  min-height: 2.75rem;
+  padding: 0.375rem;
+  border-color: transparent;
+  background: none;
+  text-align: inherit;
+}
+
+.progress-button:hover,
+.progress-button[aria-expanded='true'] {
+  border-color: var(--line-strong);
+}
+
+/* Above the buttons and links of the strips that follow. */
+.tasks-popup,
+.tasks-sheet {
+  z-index: 10;
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--line-strong);
+  background: var(--panel);
+  box-shadow: 0 0.5rem 1.5rem rgb(0 0 0 / 35%);
+  color: var(--text);
+  font-size: 0.875rem;
+  text-align: left;
+}
+
+.tasks-popup {
+  position: absolute;
+  margin-block: 4px;
+  border-radius: 8px;
+}
+
+.tasks-scroll {
+  min-height: 0;
+  padding: 0.625rem 0.75rem;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.tasks li {
+  display: flex;
+  align-items: baseline;
+  gap: 0.5rem;
+  margin-top: 0.25rem;
+  padding: 0.125rem 0.25rem;
+  border-radius: 4px;
+}
+
+.tasks li > bdi,
+.tasks li > s {
+  flex: 1;
+  min-width: 0;
+}
+
+.tasks li[data-status='cancelled'] {
+  color: var(--soft);
+}
+
+.tasks li[data-status='in_progress'],
+.items li[data-status='in_progress'] {
+  background: color-mix(in srgb, var(--working) 14%, transparent);
+  font-weight: 600;
+}
+
+.backdrop {
+  position: fixed;
+  z-index: 10;
+  inset: 0;
+  background: rgb(0 0 0 / 55%);
+}
+
+.tasks-sheet {
+  position: fixed;
+  inset: auto 0 0;
+  max-height: 60vh;
+  margin: 0 auto;
+  max-width: 40rem;
+  border-radius: 12px 12px 0 0;
+}
+
+.sheet-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0.375rem 0.5rem 0.375rem 0.75rem;
+  border-bottom: 1px solid var(--line);
+}
+
+.sheet-bar h2 {
+  margin: 0;
+}
+
+.sheet-bar button {
+  min-width: 2.75rem;
+  min-height: 2.75rem;
+}
+
 .progress {
+  display: block;
   width: 100%;
   font-size: 0.8125rem;
 }
@@ -619,6 +803,7 @@ h3 a:hover {
 }
 
 .strip .badge,
+.strip .status-icon,
 .strip .changed {
   position: relative;
 }
@@ -628,6 +813,10 @@ h3 a:hover {
   flex-wrap: wrap;
   justify-content: flex-end;
   gap: 0.25rem;
+}
+
+.far .badges {
+  padding-inline: 0.375rem;
 }
 
 .badge {
@@ -657,7 +846,8 @@ summary {
 }
 
 .details > .state {
-  display: inline-flex;
+  display: flex;
+  width: fit-content;
   flex-wrap: wrap;
   gap: 0 0.625rem;
   margin-bottom: 0.5rem;
@@ -687,6 +877,36 @@ summary {
   color: var(--soft);
 }
 
+.details > .title {
+  margin-bottom: 0.25rem;
+}
+
+.no-plan {
+  color: var(--soft);
+}
+
+.current-plan h3 {
+  margin-bottom: 0.125rem;
+}
+
+.earlier {
+  border-bottom: 1px solid var(--line);
+}
+
+.earlier summary {
+  min-height: 2.75rem;
+  padding-block: 0.625rem;
+}
+
+.earlier-facts {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 0 0.75rem;
+  margin-left: 0.75rem;
+  color: var(--soft);
+  font-size: 0.8125rem;
+}
+
 .path {
   font-family: ui-monospace, Menlo, Consolas, monospace;
 }
@@ -699,29 +919,26 @@ summary {
 
 .items li {
   display: grid;
-  grid-template-columns: 6.5rem minmax(0, 1fr) max-content;
+  grid-template-columns: 0.875rem minmax(0, 1fr) max-content;
   gap: 0 0.75rem;
-  padding: 0.375rem 0;
+  padding: 0.375rem 0.25rem;
   border-bottom: 1px solid var(--line);
 }
 
-.item-status,
+.items li > .status-icon {
+  align-self: start;
+  height: 1.25rem;
+  align-items: center;
+}
+
 .item-time {
   color: var(--soft);
   font-size: 0.8125rem;
+  font-weight: 400;
+  white-space: nowrap;
 }
 
-li[data-status='in_progress'] .item-status {
-  color: var(--working);
-  font-weight: 700;
-}
-
-li[data-status='blocked'] .item-status {
-  color: var(--nosignal);
-  font-weight: 700;
-}
-
-li[data-status='cancelled'] {
+.items li[data-status='cancelled'] {
   color: var(--soft);
 }
 
@@ -735,7 +952,24 @@ li[data-status='cancelled'] {
 /* Times in a column, so that long entries wrap beside them. */
 .timeline > li:not(.panel) {
   display: grid;
-  grid-template-columns: 7rem minmax(0, 1fr);
+  grid-template-columns: 0.875rem 7rem minmax(0, 1fr);
+  align-items: baseline;
+}
+
+.event-icon {
+  display: inline-flex;
+  align-self: start;
+  justify-content: center;
+  height: 1.25rem;
+  color: var(--soft);
+}
+
+.event-icon > svg {
+  align-self: center;
+}
+
+.event-icon[data-kind] {
+  color: var(--state);
 }
 
 .timeline time {
@@ -817,13 +1051,68 @@ pre {
     padding: 0.75rem;
   }
 
+  /* One row: the counters that count something, then the filter button. */
+  .bar {
+    display: flex;
+    align-items: stretch;
+    gap: 0.25rem;
+  }
+
   .tally {
     display: flex;
-    flex-wrap: wrap;
+    flex: 1;
+    min-width: 0;
+  }
+
+  .tally:not(:has(button:not([data-empty='true'][aria-pressed='false']))) {
+    visibility: hidden;
   }
 
   .tally button {
-    flex: 1 1 6rem;
+    flex: 1 1 0;
+    flex-direction: column-reverse;
+    align-items: center;
+    justify-content: center;
+    min-width: 0;
+    min-height: 3rem;
+    padding: 0.25rem 0;
+  }
+
+  .tally button[data-empty='true'][aria-pressed='false'] {
+    display: none;
+  }
+
+  .tally b {
+    font-size: 1rem;
+    white-space: nowrap;
+  }
+
+  .tally .label {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+
+  .filter-button {
+    display: flex;
+    flex: none;
+    align-items: center;
+    justify-content: center;
+    gap: 0.125rem;
+    min-width: 2.75rem;
+    min-height: 2.75rem;
+    padding: 0.25rem;
+  }
+
+  .filter-button[aria-expanded='true'] {
+    background: var(--raised);
+  }
+
+  .controls:not([data-open='true']) {
+    display: none;
   }
 
   .controls > label:not(.check, .search) {
@@ -831,11 +1120,17 @@ pre {
   }
 
   .strip {
-    grid-template-columns: minmax(0, 1fr);
+    grid-template:
+      'state state' auto
+      'what what' auto
+      'far far' auto
+      'meta changed' auto
+      / minmax(0, 1fr) auto;
   }
 
   .strip > .state {
     flex-flow: row wrap;
+    align-items: center;
     gap: 0 0.625rem;
     padding-block: 0.375rem;
     border-right: 0;
@@ -853,13 +1148,31 @@ pre {
     justify-content: flex-start;
   }
 
+  /* The time goes under the text, which then has the width. */
   .items li {
-    grid-template-columns: minmax(0, 1fr) max-content;
+    grid-template-columns: 0.875rem minmax(0, 1fr);
   }
 
-  .items li > div {
-    order: 3;
-    grid-column: 1 / -1;
+  .items li > .item-time {
+    grid-column: 2;
+  }
+
+  .timeline > li:not(.panel) {
+    grid-template-columns: 0.875rem 5.5rem minmax(0, 1fr);
+    gap: 0 0.5rem;
+  }
+}
+
+/* Seven targets of 44 px need the width of the page's padding too. */
+@media (width <= 23rem) {
+  .bar {
+    gap: 0;
+    margin-inline: -0.5rem;
+  }
+
+  .bar .tally {
+    gap: 0;
+    border: 0;
   }
 }
 

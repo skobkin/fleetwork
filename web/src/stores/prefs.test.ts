@@ -3,12 +3,12 @@ import { describe, expect, it, vi } from 'vitest'
 describe('preferences', () => {
   it('survive a reload, without the search text', async () => {
     const first = await import('./prefs')
-    first.usePrefs.getState().set({ group: 'project', sort: 'progress', withPlan: true, theme: 'light', query: 'parser' })
+    first.usePrefs.getState().set({ group: 'project', sort: 'progress', withPlan: true, theme: 'light', quickRuns: false, query: 'parser' })
 
     vi.resetModules()
     const second = await import('./prefs')
     expect(second.usePrefs).not.toBe(first.usePrefs)
-    expect(second.usePrefs.getState()).toMatchObject({ group: 'project', sort: 'progress', withPlan: true, theme: 'light', query: '' })
+    expect(second.usePrefs.getState()).toMatchObject({ group: 'project', sort: 'progress', withPlan: true, theme: 'light', quickRuns: false, query: '' })
     expect(document.documentElement.dataset.theme).toBe('light')
   })
 
@@ -23,7 +23,7 @@ describe('preferences', () => {
     localStorage.setItem('fleetwork.prefs', '{"group":"colour","sort":7,"theme":"neon"')
     vi.resetModules()
     const { usePrefs } = await import('./prefs')
-    expect(usePrefs.getState()).toMatchObject({ group: 'none', sort: 'change', theme: 'auto' })
+    expect(usePrefs.getState()).toMatchObject({ group: 'none', sort: 'change', theme: 'auto', quickRuns: true })
 
     localStorage.setItem('fleetwork.prefs', '{"group":"colour","sort":7}')
     vi.resetModules()

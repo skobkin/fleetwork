@@ -10,6 +10,8 @@ export interface Values extends Filter {
   group: GroupBy
   sort: SortKey
   theme: Theme
+  /** The group of quick runs is open. */
+  quickRuns: boolean
 }
 
 interface Prefs extends Values {
@@ -18,7 +20,7 @@ interface Prefs extends Values {
 
 const storageKey = 'fleetwork.prefs'
 
-const defaults: Values = { ...noFilter, group: 'none', sort: 'change', theme: 'auto' }
+const defaults: Values = { ...noFilter, group: 'none', sort: 'change', theme: 'auto', quickRuns: true }
 
 const choices: Partial<Record<keyof Values, readonly string[]>> = {
   group: ['none', 'machine', 'project', 'harness'],

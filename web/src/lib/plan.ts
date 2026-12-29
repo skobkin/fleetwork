@@ -5,13 +5,14 @@ import type { Summary, SummaryItem } from '../api/types'
 
 export const hasPlan = (s: Summary): boolean => s.goal !== null && !s.plan_over
 
-export const currentItem = (s: Summary): SummaryItem | undefined =>
-  hasPlan(s) ? s.items.find((item) => item.status === 'in_progress') : undefined
+export const currentItems = (s: Summary): SummaryItem[] =>
+  hasPlan(s) ? s.items.filter((item) => item.status === 'in_progress') : []
 
-export function headline(s: Summary): string {
-  if (s.plan_over) {
-    return s.command ? `/${s.command}` : 'No plan yet'
+/** What the session is after: its goal, or what stands in for one. */
+export function goalLine(s: Summary): string {
+  if (hasPlan(s)) {
+    return s.goal ?? ''
   }
 
-  return s.goal ?? s.project
+  return s.command ? `/${s.command}` : 'No plan yet'
 }

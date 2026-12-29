@@ -42,7 +42,7 @@ beforeEach(() => {
   vi.stubGlobal('WebSocket', FakeSocket)
   useAuth.setState({ status: 'unknown', me: null })
   useFleet.getState().reset()
-  usePrefs.getState().set({ state: '', machine: '', project: '', harness: '', query: '', itemText: false, withPlan: false, group: 'none' })
+  usePrefs.getState().set({ state: '', machine: '', project: '', harness: '', query: '', itemText: false, withPlan: false, group: 'none', quickRuns: true })
   visit('/')
 })
 
@@ -120,19 +120,21 @@ describe('overview', () => {
   it('shows agent text as text', async () => {
     await open('/', [recent({ goal: hostile, items: items(hostile), project: hostile, branch: hostile })])
     expect(screen.getByRole('link', { name: hostile })).toBeTruthy()
+    fireEvent.pointerDown(screen.getByRole('button', { name: /Show tasks/ }), { pointerType: 'mouse' })
+    fireEvent.click(screen.getByRole('button', { name: /Show tasks/ }), { detail: 1 })
+    expect(screen.getByRole('dialog').textContent).toContain(hostile)
     expect(document.querySelector('img')).toBeNull()
   })
 
-  it('puts waiting sessions on top and collapses quick runs', async () => {
+  it('puts waiting sessions on top', async () => {
     await open('/', [
-      recent({ id: 1, goal: 'Busy' }),
-      recent({ id: 2, goal: 'Question', state: 'waiting', pinned: true }),
+      recent({ id: 1, project: 'Busy' }),
+      recent({ id: 2, project: 'Question', state: 'waiting', pinned: true }),
       recent({ id: 3, goal: null, tool_calls: 2, project: 'scripted' })
     ])
     const waiting = screen.getByRole('region', { name: 'Waiting for you' })
     expect(within(waiting).getByRole('link', { name: 'Question' })).toBeTruthy()
     const quick = screen.getByText('Quick runs without a plan (1)').closest('details')!
-    expect(quick.open).toBe(false)
     expect(within(quick).getByRole('link', { name: 'scripted' })).toBeTruthy()
   })
 
@@ -153,7 +155,7 @@ describe('overview', () => {
   })
 
   it('counts and filters finished sessions beside idle ones', async () => {
-    await open('/', [recent({ id: 1, goal: 'Parked', state: 'idle' }), recent({ id: 2, goal: 'Reviewed', state: 'idle', finished: true })])
+    await open('/', [recent({ id: 1, project: 'Parked', state: 'idle' }), recent({ id: 2, project: 'Reviewed', state: 'idle', finished: true })])
     const finished = screen.getByRole('button', { name: /Finished/ })
     expect(finished.textContent).toBe('1Finished')
     fireEvent.click(finished)
@@ -161,24 +163,60 @@ describe('overview', () => {
     expect(screen.getByRole('link', { name: 'Reviewed' })).toBeTruthy()
   })
 
-  it('shows the first item in progress', async () => {
-    const list = items('Pending one', 'First active', 'Second active')
-    await open('/', [recent({ items: [{ ...list[0]!, status: 'pending' }, { ...list[1]!, status: 'in_progress' }, { ...list[2]!, status: 'in_progress' }] })])
-    expect(screen.getByRole('article').querySelector('.current')!.textContent).toBe('In progress: First active')
+  it('shows the project, branch, goal and every current item with its time', async () => {
+    const list = items('One', 'Two', 'Three', 'Four', 'Five', 'Six').map((item, i) => ({
+      ...item,
+      status: i === 0 ? ('pending' as const) : ('in_progress' as const),
+      started_at: new Date(Date.now() - 12 * 60_000).toISOString()
+    }))
+    await open('/', [recent({ project: 'fleet', branch: 'feat/x', goal: 'Add the logo', items: list })])
+    const row = screen.getByRole('article')
+    expect(within(row).getByRole('heading', { level: 3 }).textContent).toBe('fleet')
+    expect(row.querySelector('.branch')!.textContent).toBe('feat/x')
+    expect(row.querySelector('.goal')!.textContent).toBe('Add the logo')
+    const current = [...row.querySelectorAll('.current li')].map((li) => li.textContent)
+    expect(current).toEqual(['In progressTwo · 12 min', 'In progressThree · 12 min', 'In progressFour · 12 min', '+2 more'])
+    expect(row.querySelector('.meta')!.textContent).toBe('dev-vmClaude Code')
+  })
+
+  it('says what kind of work it is under the state', async () => {
+    await open('/', [recent()])
+    expect(screen.getByRole('article').querySelector('.state .work')!.textContent).toBe('Coding')
+  })
+
+  it('says when it changed, with the word hidden', async () => {
+    await open('/', [recent({ last_change_at: new Date(Date.now() - 3 * 60_000).toISOString() })])
+    const changed = screen.getByRole('article').querySelector('.changed')!
+    expect(changed.textContent).toBe('Changed 3 min ago')
+    expect(changed.querySelector('.visually-hidden')!.textContent).toBe('Changed ')
+    expect(changed.getAttribute('title')).not.toBe('')
   })
 
   it.each([
     ['code-review', '/code-review'],
     ['', 'No plan yet']
-  ])('does not show the plan of a previous task as current (command "%s")', async (command, heading) => {
+  ])('does not show the plan of a previous task as current (command "%s")', async (command, line) => {
     const done = { ...items('Step 1')[0]!, status: 'in_progress' as const }
     const counts = { total: 4, done: 4, in_progress: 0, blocked: 0, pending: 0, cancelled: 0 }
     await open('/', [recent({ plan_over: true, command, goal: 'Add login', counts, items: [done] })])
     const row = screen.getByRole('article')
-    expect(within(row).getByRole('link').textContent).toBe(heading)
+    expect(row.querySelector('.goal')!.textContent).toBe(line)
     expect(row.textContent).toContain('Previous: Add login, 4 of 4 done')
     expect(row.querySelector('.progress')).toBeNull()
     expect(row.querySelector('.current')).toBeNull()
+  })
+
+  it('says that there is no plan once, without a badge', async () => {
+    await open('/', [recent({ goal: null, items: [], badges: ['no_plan'], tool_calls: 20 })])
+    const row = screen.getByRole('article')
+    expect(row.querySelector('.goal')!.textContent).toBe('No plan yet')
+    expect(row.querySelector('.badge')).toBeNull()
+    expect(row.querySelector('.progress')).toBeNull()
+  })
+
+  it('leaves the badge for bulk ticking to the session page', async () => {
+    await open('/', [recent({ badges: ['bulk_ticked'] })])
+    expect(screen.queryByText('Ticked in bulk')).toBeNull()
   })
 
   it('says that a previous plan was cancelled rather than count nothing', async () => {
@@ -193,7 +231,7 @@ describe('overview', () => {
   })
 
   it('filters by state from the tally', async () => {
-    await open('/', [recent({ id: 1, goal: 'Busy' }), recent({ id: 2, goal: 'Done for now', state: 'idle' })])
+    await open('/', [recent({ id: 1, project: 'Busy' }), recent({ id: 2, project: 'Done for now', state: 'idle' })])
     const idle = screen.getByRole('button', { name: /Idle/ })
     fireEvent.click(idle)
     expect(idle.getAttribute('aria-pressed')).toBe('true')
@@ -217,12 +255,57 @@ describe('overview', () => {
     expect(screen.getByRole('heading', { name: 'dev-vm' })).toBeTruthy()
   })
 
-  it('opens the quick runs while a state filter is on', async () => {
-    await open('/', [recent({ goal: null, tool_calls: 2, project: 'scripted', state: 'idle' })])
-    const quick = (): HTMLDetailsElement => screen.getByText('Quick runs without a plan (1)').closest('details')!
+  const quick = (): HTMLDetailsElement => screen.getByText('Quick runs without a plan (1)').closest('details')!
+  const scripted = (): Summary => recent({ goal: null, items: [], tool_calls: 2, project: 'scripted', state: 'idle' })
+
+  it('shows the quick runs open and remembers that they were collapsed', async () => {
+    await open('/', [scripted()])
+    expect(quick().open).toBe(true)
+    fireEvent.click(screen.getByText('Quick runs without a plan (1)'))
+    expect(quick().open).toBe(false)
+    expect(usePrefs.getState().quickRuns).toBe(false)
+    expect(JSON.parse(localStorage.getItem('fleetwork.prefs')!)).toMatchObject({ quickRuns: false })
+  })
+
+  it('opens the quick runs while a state filter is on, without storing it', async () => {
+    usePrefs.getState().set({ quickRuns: false })
+    await open('/', [scripted()])
     expect(quick().open).toBe(false)
     fireEvent.click(screen.getByRole('button', { name: /Idle/ }))
     expect(quick().open).toBe(true)
+    expect(usePrefs.getState().quickRuns).toBe(false)
+    fireEvent.click(screen.getByRole('button', { name: /Idle/ }))
+    expect(quick().open).toBe(false)
+  })
+
+  it('has a button that shows the controls and counts the filters in them', async () => {
+    await open('/', [recent()])
+    const filters = screen.getByRole('button', { name: 'Filters' })
+    const controls = document.getElementById(filters.getAttribute('aria-controls')!)!
+    expect(filters.getAttribute('aria-expanded')).toBe('false')
+    expect(controls.dataset.open).toBe('false')
+    fireEvent.click(filters)
+    expect(filters.getAttribute('aria-expanded')).toBe('true')
+    expect(controls.dataset.open).toBe('true')
+    // State, group and sort are not behind the button's number.
+    fireEvent.click(screen.getByRole('button', { name: /Working/ }))
+    fireEvent.change(screen.getByLabelText('Sort by'), { target: { value: 'start' } })
+    expect(screen.getByRole('button', { name: 'Filters' })).toBeTruthy()
+    fireEvent.input(screen.getByLabelText('Search goals'), { target: { value: 'login' } })
+    fireEvent.click(screen.getByLabelText('With plan only'))
+    expect(screen.getByRole('button', { name: 'Filters, 2 active' }).textContent).toBe('2')
+    expect(screen.getAllByLabelText('Search goals')).toHaveLength(1)
+  })
+
+  it('says which state is filtered and clears the filters', async () => {
+    await open('/', [recent({ id: 1 }), recent({ id: 2, state: 'idle' })])
+    fireEvent.click(screen.getByRole('button', { name: /Working/ }))
+    expect(document.querySelector('.filtered')!.textContent).toBe('Working: showing 1 of 2. Clear filters')
+    expect(screen.getByRole('button', { name: /Working/ }).getAttribute('title')).toBe('Working')
+    fireEvent.click(screen.getByRole('button', { name: 'Clear filters' }))
+    expect(document.querySelector('.filtered')).toBeNull()
+    fireEvent.input(screen.getByLabelText('Search goals'), { target: { value: 'login' } })
+    expect(document.querySelector('.filtered')!.textContent).toBe('Showing 2 of 2. Clear filters')
   })
 
   it('announces only the loss and the return of the connection', async () => {
@@ -248,23 +331,78 @@ describe('details', () => {
   it('shows the plan, earlier plans, the timeline and the resume command', async () => {
     replies['GET /api/v1/sessions/7'] = () => [200, reply]
     await open('/sessions/7')
-    await screen.findByText('Step 2')
-    expect(screen.getByRole('heading', { level: 1 }).textContent).toBe(hostile)
+    await screen.findAllByText('Step 2')
+    expect(screen.getByRole('heading', { level: 1 }).textContent).toBe('example')
+    expect(document.querySelector('.details .branch')!.textContent).toBe('main')
+    expect(document.querySelector('.details .goal')!.textContent).toBe(hostile)
     expect(document.querySelector('img')).toBeNull()
+    expect([...document.querySelectorAll('.facts dt')].map((dt) => dt.textContent)).toEqual([
+      'Machine',
+      'Agent',
+      'Branch',
+      'Directory',
+      'Started',
+      'Tool calls'
+    ])
     expect(screen.getByText("cd '/home/dev/src/example' && claude --resume 270ef77e-4bec-4472-b01a-6d1e0cc02fa9")).toBeTruthy()
+
+    const plans = screen.getByRole('region', { name: 'Plans' })
+    expect(within(plans).getByRole('heading', { level: 3 }).textContent).toBe(hostile)
+    expect(plans.textContent).toContain('1 of 3 done')
+    const current = within(plans).getAllByRole('listitem')
+    expect(current[1]!.dataset.status).toBe('in_progress')
+    expect(current[1]!.textContent).toMatch(/^In progressStep 2.* so far$/)
+
+    const earlier = plans.querySelector('details.earlier')!
+    expect(earlier.querySelector('summary')!.textContent).toContain('Look around')
+    expect(earlier.querySelector('summary')!.textContent).toMatch(/0 of 0 done.*ago/)
     expect(screen.getByText('Read the code').closest('s')).not.toBeNull()
     expect(screen.getByText('not needed')).toBeTruthy()
-    expect(screen.getByText('p2.1 set to done')).toBeTruthy()
   })
 
-  it('does not show the plan of a previous task as current', async () => {
-    replies['GET /api/v1/sessions/7'] = () => [200, { ...detail, plan_over: true, command: 'code-review' }]
+  it('says each timeline entry in words, and each time once', async () => {
+    const at = (m: number): string => new Date(Date.now() - m * 60_000).toISOString()
+    const events = [
+      { id: 3, at: at(1), kind: 'item', data: { id: 'p2.1', status: 'done' } },
+      { id: 2, at: at(1), kind: 'state', data: { from: 'idle', to: 'working' } },
+      { id: 1, at: at(9), kind: 'session_started', data: {} }
+    ]
+    replies['GET /api/v1/sessions/7'] = () => [200, { ...reply, events }]
     await open('/sessions/7')
-    await screen.findByText('Step 2')
-    expect(screen.getByRole('heading', { level: 1 }).textContent).toBe('/code-review')
-    expect(screen.getByText('Add login').closest('p')!.textContent).toBe('Previous: Add login, 1 of 3 done')
-    expect(screen.getByRole('heading', { name: 'Previous plan' })).toBeTruthy()
+    await screen.findByText('Done: Step 1')
+    const rows = [...document.querySelectorAll('.timeline > li')]
+    expect(rows.map((r) => r.querySelector('bdi')!.textContent)).toEqual(['Done: Step 1', 'Working', 'Session started'])
+    expect(rows.map((r) => r.querySelector('time')!.textContent)).toEqual(['1 min ago', '1 min ago', '9 min ago'])
+    expect(rows.map((r) => r.querySelector('time')!.classList.contains('visually-hidden'))).toEqual([false, true, false])
+    expect(rows.every((r) => r.querySelector('svg')!.getAttribute('aria-hidden') === 'true')).toBe(true)
+  })
+
+  it('puts a finished plan among the earlier ones between plans', async () => {
+    const done = detail.plans[0]!.items.map((item) => ({ ...item, status: 'done', finished_at: '2026-12-29T11:30:00Z' }))
+    replies['GET /api/v1/sessions/7'] = () => [
+      200,
+      { ...detail, plan_over: true, command: 'code-review', badges: ['no_plan', 'bulk_ticked'], plans: [{ ...detail.plans[0]!, items: done }, detail.plans[1]] }
+    ]
+    await open('/sessions/7')
+    await screen.findAllByText('Step 2')
+    expect(document.querySelector('.details > .goal')!.textContent).toBe('/code-review')
+    expect(screen.getByText('Add login', { selector: 'p > bdi' }).closest('p')!.textContent).toBe('Previous: Add login, 1 of 3 done')
+    const plans = screen.getByRole('region', { name: 'Plans' })
+    expect(within(plans).getByText('No plan yet')).toBeTruthy()
+    expect(within(plans).queryByRole('heading', { level: 3 })).toBeNull()
+    const rows = [...plans.querySelectorAll('details.earlier')]
+    expect(rows.map((r) => r.querySelector('summary bdi')!.textContent)).toEqual(['Add login', 'Look around'])
+    expect(rows[0]!.querySelector('summary')!.textContent).toMatch(/3 of 3 done.*ago/)
     expect(document.querySelector('.progress')).toBeNull()
+    expect(screen.getByText('Ticked in bulk')).toBeTruthy()
+    expect(screen.queryByText('No plan')).toBeNull()
+  })
+
+  it('says that there is no plan yet', async () => {
+    replies['GET /api/v1/sessions/7'] = () => [200, { ...detail, goal: null, items: [], plans: [] }]
+    await open('/sessions/7')
+    const plans = await screen.findByRole('region', { name: 'Plans' })
+    expect(within(plans).getByText('No plan yet')).toBeTruthy()
   })
 
   it('gives no command for an unusable session ID', async () => {
@@ -297,7 +435,7 @@ describe('details', () => {
       pending[0]!(new Response(JSON.stringify(reply)))
       await vi.advanceTimersByTimeAsync(1500)
     })
-    expect(screen.getByText('Step 2')).toBeTruthy()
+    expect(screen.getAllByText('Step 2')).not.toHaveLength(0)
     expect(pending).toHaveLength(2)
     await act(async () => {
       pending[1]!(new Response(JSON.stringify(reply)))
@@ -313,14 +451,14 @@ describe('details', () => {
     await screen.findByText('database is busy')
     fail = false
     fireEvent.click(screen.getByRole('button', { name: 'Try again' }))
-    await screen.findByText('Step 2')
+    await screen.findAllByText('Step 2')
   })
 
   it('fetches again after a reconnect, also for a session that has ended', async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true })
     replies['GET /api/v1/sessions/7'] = () => [200, reply]
     await open('/sessions/7')
-    await screen.findByText('Step 2')
+    await screen.findAllByText('Step 2')
     await act(async () => {
       await vi.advanceTimersByTimeAsync(2000)
     })
@@ -354,7 +492,7 @@ describe('details', () => {
     replies['GET /api/v1/sessions/7'] = () =>
       deleted ? [404, { detail: 'no such session' }] : [200, { ...reply, state: 'ended', ended_at: at() }]
     await open('/sessions/7')
-    await screen.findByText('Step 2')
+    await screen.findAllByText('Step 2')
     // Let the fetch that follows the first snapshot pass.
     await act(async () => {
       await vi.advanceTimersByTimeAsync(2000)
@@ -385,8 +523,8 @@ describe('history', () => {
     ]
     await open('/history')
     fireEvent.click(await screen.findByRole('button', { name: 'Show older sessions' }))
-    await screen.findByRole('link', { name: 'Older work' })
-    expect(screen.getByRole('link', { name: 'Add login' })).toBeTruthy()
+    await screen.findByText('Older work')
+    expect(screen.getByText('Add login')).toBeTruthy()
     expect(screen.queryByRole('button', { name: 'Show older sessions' })).toBeNull()
   })
 })
