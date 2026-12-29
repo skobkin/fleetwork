@@ -752,8 +752,13 @@ func TestNothingAfterSignOut(t *testing.T) {
 		hub.MachinesChanged()
 	}
 	close(signedOut)
-	expect(t, conn, contract.TypeSession)
-	if m, err := read(t, conn); websocket.CloseStatus(err) != ws.CloseSignedOut {
-		t.Errorf("%+v %v", m, err)
+	// The big one arrives if it was being written already; the writer may also
+	// have seen the sign-out first.
+	m, err := read(t, conn)
+	if err == nil && m.Type == contract.TypeSession {
+		m, err = read(t, conn)
+	}
+	if websocket.CloseStatus(err) != ws.CloseSignedOut {
+		t.Errorf("%s %v", m.Type, err)
 	}
 }

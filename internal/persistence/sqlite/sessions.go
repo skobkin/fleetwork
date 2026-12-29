@@ -150,79 +150,123 @@ func loadSessions(ctx context.Context, tx *sql.Tx, clause string, args ...any) (
 	if err != nil {
 		return nil, err
 	}
-	for i := range out {
-		plans, err := loadPlans(ctx, tx, out[i].ID, domain.PlanCurrent)
-		if err != nil {
-			return nil, err
-		}
-		if len(plans) > 0 {
-			out[i].Plan = &plans[0]
-		}
-		if out[i].Subagents, err = loadSubagents(ctx, tx, out[i].ID); err != nil {
-			return nil, err
-		}
+	if err := loadParts(ctx, tx, out); err != nil {
+		return nil, err
 	}
 
 	return out, nil
 }
 
-// loadPlans reads a session's plans, newest first; status "" means all.
-func loadPlans(ctx context.Context, tx *sql.Tx, sessionID int64, status domain.PlanStatus) ([]domain.Plan, error) {
-	var plans []domain.Plan
-	err := query(ctx, tx, func(rows *sql.Rows) error {
+// loadParts adds the current plans and the sub-agents to the sessions, each
+// kind with one query for all of them: lists are read while others wait.
+func loadParts(ctx context.Context, tx *sql.Tx, records []SessionRecord) error {
+	if len(records) == 0 {
+		return nil
+	}
+	ids := make([]int64, len(records))
+	for i := range records {
+		ids[i] = records[i].ID
+	}
+	plans, err := loadPlans(ctx, tx, ids, domain.PlanCurrent)
+	if err != nil {
+		return err
+	}
+	subagents, err := loadSubagents(ctx, tx, ids)
+	if err != nil {
+		return err
+	}
+	for i := range records {
+		if p := plans[records[i].ID]; len(p) > 0 {
+			records[i].Plan = &p[0]
+		}
+		records[i].Subagents = subagents[records[i].ID]
+	}
+
+	return nil
+}
+
+// loadPlans reads the plans of the sessions, newest first; status "" means all.
+func loadPlans(
+	ctx context.Context, tx *sql.Tx, sessionIDs []int64, status domain.PlanStatus,
+) (map[int64][]domain.Plan, error) {
+	ids, err := json.Marshal(sessionIDs)
+	if err != nil {
+		return nil, err
+	}
+	type key struct {
+		session int64
+		plan    int
+	}
+	plans := map[int64][]domain.Plan{}
+	items := map[key][]domain.Item{}
+	err = query(ctx, tx, func(rows *sql.Rows) error {
+		var session int64
 		var p domain.Plan
 		var created, archived int64
-		if err := rows.Scan(&p.ID, &p.Goal, &p.Reason, &p.Revision, &p.Status, &created, &archived,
+		if err := rows.Scan(&session, &p.ID, &p.Goal, &p.Reason, &p.Revision, &p.Status, &created, &archived,
 			&p.LastItem, &p.WorkedAfter, &p.Rearmed); err != nil {
 			return err
 		}
 		p.CreatedAt, p.ArchivedAt = timeOf(created), optionalTime(archived)
-		plans = append(plans, p)
+		plans[session] = append(plans[session], p)
 
 		return nil
-	}, `SELECT number, goal, reason, revision, status, created_at, archived_at, last_item, worked_after, rearmed
-		FROM plans WHERE session_id = ? AND (? = '' OR status = ?) ORDER BY number DESC`, sessionID, status, status)
+	}, `SELECT session_id, number, goal, reason, revision, status, created_at, archived_at, last_item, worked_after,
+		rearmed FROM plans WHERE session_id IN (SELECT value FROM json_each(?)) AND (? = '' OR status = ?)
+		ORDER BY session_id, number DESC`, string(ids), status, status)
 	if err != nil {
 		return nil, err
 	}
-	for i := range plans {
-		err := query(ctx, tx, func(rows *sql.Rows) error {
-			var it domain.Item
-			var created, changed, statusAt, started, finished int64
-			if err := rows.Scan(&it.Num, &it.ID, &it.Text, &it.Status, &it.Note,
-				&created, &changed, &statusAt, &started, &finished); err != nil {
-				return err
-			}
-			it.CreatedAt, it.ChangedAt, it.StatusAt = timeOf(created), timeOf(changed), timeOf(statusAt)
-			it.StartedAt, it.FinishedAt = optionalTime(started), optionalTime(finished)
-			plans[i].Items = append(plans[i].Items, it)
+	err = query(ctx, tx, func(rows *sql.Rows) error {
+		var k key
+		var it domain.Item
+		var created, changed, statusAt, started, finished int64
+		if err := rows.Scan(&k.session, &k.plan, &it.Num, &it.ID, &it.Text, &it.Status, &it.Note,
+			&created, &changed, &statusAt, &started, &finished); err != nil {
+			return err
+		}
+		it.CreatedAt, it.ChangedAt, it.StatusAt = timeOf(created), timeOf(changed), timeOf(statusAt)
+		it.StartedAt, it.FinishedAt = optionalTime(started), optionalTime(finished)
+		items[k] = append(items[k], it)
 
-			return nil
-		}, `SELECT num, item_id, text, status, note, created_at, changed_at, status_at, started_at, finished_at
-			FROM items WHERE session_id = ? AND plan_number = ? ORDER BY position`, sessionID, plans[i].ID)
-		if err != nil {
-			return nil, err
+		return nil
+	}, `SELECT i.session_id, i.plan_number, i.num, i.item_id, i.text, i.status, i.note, i.created_at, i.changed_at,
+		i.status_at, i.started_at, i.finished_at FROM plans p
+		JOIN items i ON i.session_id = p.session_id AND i.plan_number = p.number
+		WHERE p.session_id IN (SELECT value FROM json_each(?)) AND (? = '' OR p.status = ?)
+		ORDER BY i.session_id, i.plan_number, i.position`, string(ids), status, status)
+	if err != nil {
+		return nil, err
+	}
+	for session, list := range plans {
+		for i := range list {
+			list[i].Items = items[key{session, list[i].ID}]
 		}
 	}
 
 	return plans, nil
 }
 
-func loadSubagents(ctx context.Context, tx *sql.Tx, sessionID int64) ([]domain.Subagent, error) {
-	var out []domain.Subagent
-	err := query(ctx, tx, func(rows *sql.Rows) error {
+func loadSubagents(ctx context.Context, tx *sql.Tx, sessionIDs []int64) (map[int64][]domain.Subagent, error) {
+	ids, err := json.Marshal(sessionIDs)
+	if err != nil {
+		return nil, err
+	}
+	out := map[int64][]domain.Subagent{}
+	err = query(ctx, tx, func(rows *sql.Rows) error {
+		var session int64
 		var a domain.Subagent
 		var started, lastEvent, ended, endedClient, lastClient int64
-		if err := rows.Scan(&a.ID, &a.Type, &started, &lastEvent, &ended, &endedClient, &lastClient); err != nil {
+		if err := rows.Scan(&session, &a.ID, &a.Type, &started, &lastEvent, &ended, &endedClient, &lastClient); err != nil {
 			return err
 		}
 		a.StartedAt, a.LastEventAt = timeOf(started), timeOf(lastEvent)
 		a.EndedAt, a.EndedClientAt, a.LastClientAt = optionalTime(ended), timeOf(endedClient), timeOf(lastClient)
-		out = append(out, a)
+		out[session] = append(out[session], a)
 
 		return nil
-	}, `SELECT agent_id, type, started_at, last_event_at, ended_at, ended_client_at, last_client_at
-		FROM subagents WHERE session_id = ? ORDER BY position`, sessionID)
+	}, `SELECT session_id, agent_id, type, started_at, last_event_at, ended_at, ended_client_at, last_client_at
+		FROM subagents WHERE session_id IN (SELECT value FROM json_each(?)) ORDER BY session_id, position`, string(ids))
 
 	return out, err
 }
@@ -406,9 +450,11 @@ func (s *Store) Session(ctx context.Context, id int64) (SessionDetail, error) {
 			return ErrNotFound
 		}
 		out.SessionRecord = records[0]
-		if out.Plans, err = loadPlans(ctx, tx, id, ""); err != nil {
+		plans, err := loadPlans(ctx, tx, []int64{id}, "")
+		if err != nil {
 			return err
 		}
+		out.Plans = plans[id]
 
 		return query(ctx, tx, func(rows *sql.Rows) error {
 			var e domain.Event
