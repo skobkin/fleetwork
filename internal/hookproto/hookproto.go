@@ -1,0 +1,115 @@
+// Package hookproto holds the types and names that fleetwork-client and the
+// server share. It uses only the standard library.
+package hookproto
+
+import (
+	"errors"
+	"path"
+	"regexp"
+	"strings"
+	"time"
+	"unicode"
+)
+
+// Version is the protocol version carried in Event.V.
+const Version = 1
+
+// Harness names.
+const (
+	HarnessClaude = "claude"
+	HarnessCodex  = "codex"
+)
+
+// Hook event names, as sent by the harnesses in hook_event_name.
+const (
+	EventSessionStart       = "SessionStart"
+	EventUserPromptSubmit   = "UserPromptSubmit"
+	EventPreToolUse         = "PreToolUse"
+	EventPostToolUse        = "PostToolUse"
+	EventPostToolUseFailure = "PostToolUseFailure"
+	EventPermissionRequest  = "PermissionRequest"
+	EventPermissionDenied   = "PermissionDenied"
+	EventNotification       = "Notification"
+	EventSubagentStart      = "SubagentStart"
+	EventSubagentStop       = "SubagentStop"
+	EventStop               = "Stop"
+	EventStopFailure        = "StopFailure"
+	EventInterrupt          = "Interrupt"
+	EventSessionEnd         = "SessionEnd"
+)
+
+// Tool names the server and client treat specially.
+const (
+	ToolAskUserQuestion = "AskUserQuestion"
+	ToolPlanSet         = "mcp__fleetwork__plan_set"
+	ToolPlanUpdate      = "mcp__fleetwork__plan_update"
+)
+
+// Fields the client adds to the input of the two plan tools.
+const (
+	StampSession = "_fw_session"
+	StampAgent   = "_fw_agent"
+	StampHarness = "_fw_harness"
+)
+
+const (
+	maxEventName = 64
+	maxCWD       = 4096
+)
+
+// Event is what the client posts for one hook call. It deliberately has no
+// field for prompts, tool input or output, or messages.
+type Event struct {
+	V              int       `json:"v"`
+	ClientVersion  string    `json:"client_version"`
+	Harness        string    `json:"harness"`
+	Event          string    `json:"event"`
+	At             time.Time `json:"at"` // client start time, only compares events of one session
+	SessionID      string    `json:"session_id"`
+	AgentID        string    `json:"agent_id,omitempty"`
+	AgentType      string    `json:"agent_type,omitempty"`
+	CWD            string    `json:"cwd"`
+	Project        string    `json:"project"`
+	Branch         string    `json:"branch,omitempty"`
+	Model          string    `json:"model,omitempty"`
+	PermissionMode string    `json:"permission_mode,omitempty"`
+	Source         string    `json:"source,omitempty"` // SessionStart
+	Tool           string    `json:"tool,omitempty"`   // name only
+	// ToolUseID tells parallel tool calls apart.
+	ToolUseID       string `json:"tool_use_id,omitempty"`
+	Notification    string `json:"notification,omitempty"` // type only
+	StopHookActive  bool   `json:"stop_hook_active,omitempty"`
+	BackgroundTasks int    `json:"background_tasks,omitempty"`
+}
+
+// Reply is the server's answer to an Event.
+type Reply struct {
+	Context string `json:"context,omitempty"` // becomes additionalContext
+	Block   string `json:"block,omitempty"`   // becomes a stop block with this reason
+}
+
+var idPattern = regexp.MustCompile(`^[A-Za-z0-9._:-]{1,128}$`)
+
+// Validate checks the fields the server relies on.
+func (e Event) Validate() error {
+	switch {
+	case e.V != Version:
+		return errors.New("unsupported protocol version")
+	case e.Harness != HarnessClaude && e.Harness != HarnessCodex:
+		return errors.New("unknown harness")
+	case e.Event == "" || len(e.Event) > maxEventName:
+		return errors.New("missing or oversized event name")
+	case !idPattern.MatchString(e.SessionID):
+		return errors.New("invalid session_id")
+	case e.AgentID != "" && !idPattern.MatchString(e.AgentID):
+		return errors.New("invalid agent_id")
+	case e.ToolUseID != "" && !idPattern.MatchString(e.ToolUseID):
+		return errors.New("invalid tool_use_id")
+	case len(e.CWD) > maxCWD || !path.IsAbs(e.CWD) || strings.ContainsFunc(e.CWD, unicode.IsControl):
+		return errors.New("cwd must be an absolute path without control characters")
+	case e.BackgroundTasks < 0:
+		return errors.New("negative background_tasks")
+	}
+
+	return nil
+}

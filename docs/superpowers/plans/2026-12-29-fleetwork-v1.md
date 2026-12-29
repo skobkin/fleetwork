@@ -25,7 +25,7 @@
 
 ## Review Focus
 
-1. Two hook processes of one session run at the same time (parallel tool calls): no lost tool count, no corrupt client state file, no stale state. Pinned in Tasks 5 and 8.
+1. Two hook processes of one session run at the same time (parallel tool calls): no lost tool count and no tool stuck in flight, whatever order they arrive in. Pinned in Tasks 2, 5 and 8.
 2. A machine clock that is hours off, or that jumps back: sessions must still change state and time out. Pinned in Task 2.
 3. The agent sends `plan_update` with a mix of valid and unknown IDs: nothing is applied and the error lists valid IDs. Pinned in Task 2.
 4. The browser tab sleeps for hours, then wakes: it reconnects, takes a fresh snapshot and drops sessions that ended meanwhile. Pinned in Task 7.
@@ -51,10 +51,10 @@ type Event struct {
     PermissionMode  string    `json:"permission_mode,omitempty"`
     Source          string    `json:"source,omitempty"`       // SessionStart
     Tool            string    `json:"tool,omitempty"`         // name only
+    ToolUseID       string    `json:"tool_use_id,omitempty"`  // same characters as session IDs
     Notification    string    `json:"notification,omitempty"` // type only
     StopHookActive  bool      `json:"stop_hook_active,omitempty"`
     BackgroundTasks int       `json:"background_tasks,omitempty"`
-    ToolCalls       int       `json:"tool_calls,omitempty"` // finished main-agent calls since the last delivered event
 }
 type Reply struct {
     Context string `json:"context,omitempty"` // becomes additionalContext
@@ -130,10 +130,10 @@ type Machine = {id: number; name: string; key_prefix: string|null; created_at: s
 | `FW_UI_SESSION_IDLE_DAYS`, `FW_UI_SESSION_MAX_DAYS` | `7`, `30` |
 | `FW_LOG_LEVEL`, `FW_LOG_FORMAT` | `info`, `text` |
 
-- [ ] Tests: each default; each invalid value names the variable but never its value; unknown `FW_X` fails; both or neither hash variable fails; `http://example.com` fails and `http://127.0.0.1:8080` passes.
-- [ ] Tests: hash round trip; format `$argon2id$v=19$m=65536,t=3,p=4$…`; wrong password fails; `ParseHash` refuses other algorithms, `m` over 262144, `t` over 10, `p` over 16.
-- [ ] Implement, plus `fleetwork hash-password` (prompt without echo on a terminal, else one line from stdin; prints `FW_PASSWORD_HASH='…'`) and `fleetwork serve` (graceful shutdown, `/healthz`).
-- [ ] Run the Go checks, commit `feat: add configuration and password hashing`.
+- [x] Tests: each default; each invalid value names the variable but never its value; unknown `FW_X` fails; both or neither hash variable fails; `http://example.com` fails and `http://127.0.0.1:8080` passes.
+- [x] Tests: hash round trip; format `$argon2id$v=19$m=65536,t=3,p=4$…`; wrong password fails; `ParseHash` refuses other algorithms, `m` over 262144, `t` over 10, `p` over 16.
+- [x] Implement, plus `fleetwork hash-password` (prompt without echo on a terminal, else one line from stdin; prints `FW_PASSWORD_HASH='…'`) and `fleetwork serve` (graceful shutdown, `/healthz`).
+- [x] Run the Go checks, commit `feat: add configuration and password hashing`.
 
 ### Task 2: Domain rules
 
@@ -141,7 +141,7 @@ type Machine = {id: number; name: string; key_prefix: string|null; created_at: s
 
 **Produces:**
 ```go
-type Session struct { /* spec fields */ State State; LastClientAt, LastEventAt, LastChangeAt time.Time; ToolName string; ToolStartedAt *time.Time; ToolCalls, CallsSincePlan, BackgroundTasks int; Reminded, BlockedThisTurn bool; Subagents []Subagent; Plan *Plan }
+type Session struct { /* spec fields */ State State; LastClientAt, LastEventAt, LastChangeAt time.Time; Tools []ToolInFlight; FinishedTools []string /* last 64 */; ToolCalls, CallsSincePlan, BackgroundTasks int; Reminded, BlockedThisTurn bool; Subagents []Subagent; Plan *Plan }
 func ApplyEvent(s *Session, e hookproto.Event, now time.Time) (hookproto.Reply, []Change)
 func Sweep(s *Session, now time.Time, idleEnd time.Duration) []Change
 func SetPlan(s *Session, in SetPlanInput, now time.Time) (PlanResult, error)
@@ -150,7 +150,7 @@ func Badges(s *Session, now time.Time) []Badge
 func Unconfirmed(s *Session, now time.Time) bool
 func Pinned(s *Session, now time.Time) bool
 ```
-`Change{Kind string; Data map[string]string}` feeds the timeline. `PlanResult{Text string; Archived *Plan; Changes []Change}`.
+`ToolInFlight{ID, AgentID, Name string; StartedAt time.Time}` is a running tool (server time). The server counts finished main-agent calls from `PostToolUse` and `PostToolUseFailure` events. `Change{Kind string; Data map[string]string}` feeds the timeline. `PlanResult{Text string; Archived *Plan; Changes []Change}`.
 
 Exact agent texts (`texts.go`):
 - **Start:** `Fleetwork shows your work to the user. For multi-step work, call plan_set (goal + short items) before starting, then plan_update as items start and finish. Set an item to blocked when you need the user. Skip this for questions and trivial edits.`
@@ -159,13 +159,13 @@ Exact agent texts (`texts.go`):
 - **Stop:** `Fleetwork items still in progress: <ids>. Call plan_update to set each to done, or to blocked if it waits for the user or something else, then stop. Do not continue working because of this message.`
 - **Sub-agent:** `Do not call the Fleetwork plan tools; the main agent owns the plan.`
 
-- [ ] Table tests for every row of the spec's event table, and for each: idle→working→waiting→working→idle→ended; reopening from ended; unknown events change only activity.
-- [ ] Tests for order: an event older than `LastClientAt` changes no state but counts activity and tool calls; a client clock 5 h behind from the first event works; a clock that jumps back more than 5 min is accepted as a new baseline.
-- [ ] Tests for `Sweep`: quiet at 15 min; tool in flight keeps working, unconfirmed at 15 min, quiet at 2 h; background tasks the same; sub-agent finished at 30 min; unpinned at 4 h waiting; ended at `idleEnd` idle or quiet and at 24 h waiting; never ended while a sub-agent runs.
-- [ ] Tests for enforcement: reminder exactly at 8 main-agent calls, once, re-armed after a finished plan and a new prompt, never in `plan` mode, never from or counting sub-agent events; block once per user turn, only with `in_progress`, not with `stop_hook_active`, running sub-agents or background tasks.
-- [ ] Tests for plans: IDs `p1.1`…; invented IDs ignored; revision keeps times and cancels omitted unfinished items only; new plan when finished or no known ID; second task archives the first unchanged; reworded goal with known IDs stays the same plan; mixed valid and unknown IDs in `UpdatePlan` change nothing and list valid IDs; every limit; replies `4/9 done`.
-- [ ] Tests for badges: thresholds 30 min, 3 items within 5 s, no plan, plan complete after new work.
-- [ ] Implement, run the Go checks, commit `feat: add session and plan rules`.
+- [x] Table tests for every row of the spec's event table, and for each: idle→working→waiting→working→idle→ended; reopening from ended; unknown events change only activity.
+- [x] Tests for order: an event older than `LastClientAt` changes no state but counts activity and tool calls; a client clock 5 h behind from the first event works; a clock that jumps back more than 5 min is accepted as a new baseline.
+- [x] Tests for `Sweep`: quiet at 15 min; tool in flight keeps working, unconfirmed at 15 min, quiet at 2 h; background tasks the same; sub-agent finished at 30 min; unpinned at 4 h waiting; ended at `idleEnd` idle or quiet and at 24 h waiting; never ended while a sub-agent runs.
+- [x] Tests for enforcement: reminder exactly at 8 main-agent calls, once, re-armed after a finished plan and a new prompt, never in `plan` mode, never from or counting sub-agent events; block once per user turn, only with `in_progress`, not with `stop_hook_active`, running sub-agents or background tasks.
+- [x] Tests for plans: IDs `p1.1`…; invented IDs ignored; revision keeps times and cancels omitted unfinished items only; new plan when finished or no known ID; second task archives the first unchanged; reworded goal with known IDs stays the same plan; mixed valid and unknown IDs in `UpdatePlan` change nothing and list valid IDs; every limit; replies `4/9 done`.
+- [x] Tests for badges: thresholds 30 min, 3 items within 5 s, no plan, plan complete after new work.
+- [x] Implement, run the Go checks, commit `feat: add session and plan rules`.
 
 ### Task 3: Storage and machine keys
 
@@ -262,15 +262,16 @@ Use the `frontend-design` skill. Dense and calm; state is the strongest signal a
 
 **Produces:** `hookclient.Run(ctx, harness string, stdin io.Reader, stdout io.Writer, env Env) int`, always 0.
 
-- Config in `$XDG_CONFIG_HOME/fleetwork/client.json`, mode `0600`; state in `$XDG_STATE_HOME/fleetwork/`, one file per session with a lock, removed after 7 days unused.
+- Config in `$XDG_CONFIG_HOME/fleetwork/client.json`, mode `0600`; the only client state is the shared 60 s failure pause, in `$XDG_STATE_HOME/fleetwork/`.
 - `configure --url … --key …` (`--key -` reads stdin).
 - Hook command: `sh -c 'c=$(command -v fleetwork-client || echo "$HOME/.local/bin/fleetwork-client"); [ -x "$c" ] && exec "$c" hook claude; exit 0'`.
 
 - [ ] Privacy test: for every recorded payload, the request body has only `Event` fields and never contains `SECRET-CONTENT`, tool input or output values.
 - [ ] Output tests per harness: context, stop block, and for the two plan tools (`mcp__fleetwork__plan_set`, `mcp__fleetwork__plan_update`) the full original input plus stamp fields and `permissionDecision: "allow"`; nothing for any other tool, whatever the server replies.
-- [ ] Throttle tests: routine tool events at most once per 10 s with the count carried over; a state change is always sent (waiting → tool event goes out at once); parallel processes lose no counts.
+- [ ] Delivery tests: every tool start and finish is sent, with its tool-use ID; parallel processes share the failure pause safely.
+- [ ] `PreToolUse` hooks are `async: true`, except the one matching the two plan tools.
 - [ ] Failure tests: server down, slow (over 2 s), 401, 500, invalid JSON, missing config, unreadable state directory, invalid stdin: exit 0, no output, within 2.5 s; 60 s pause for routine events only; the plan-tool stamp is still written when the server is down.
-- [ ] Git tests: main checkout, linked worktree (project is the main checkout's name), no repository, deleted directory, spaces and Unicode; Git calls limited to 500 ms and cached per session and cwd.
+- [ ] Git tests: main checkout, linked worktree (project is the main checkout's name), no repository, deleted directory, spaces and Unicode; Git calls limited to 500 ms.
 - [ ] `doctor` checks: config, file mode, connection, key, versions, plugin hooks, MCP server named `fleetwork`; exit 1 on a problem and never prints the key.
 - [ ] `claude plugin validate` passes. Skill under 60 lines: when to plan, item size, statuses, replanning, blocked, sub-agents.
 - [ ] Implement, run the Go checks, commit in logical steps.

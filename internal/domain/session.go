@@ -1,0 +1,642 @@
+// Package domain holds the rules for sessions and plans. It does no I/O and
+// takes the time as an argument; every time it compares against is the
+// server's, except that client times order the events of one session.
+package domain
+
+import (
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+	"unicode"
+
+	"fleetwork/internal/hookproto"
+)
+
+// State is what a session is doing.
+type State string
+
+// Session states.
+const (
+	StateWorking State = "working"
+	StateWaiting State = "waiting"
+	StateIdle    State = "idle"
+	StateQuiet   State = "quiet"
+	StateEnded   State = "ended"
+)
+
+// Timeouts, measured with the server's clock from the last event received.
+const (
+	UnconfirmedAfter   = 15 * time.Minute // a working session without a signal
+	LongRunningLimit   = 2 * time.Hour    // a tool or background task in flight
+	SubagentTimeout    = 30 * time.Minute
+	UnpinAfter         = 4 * time.Hour
+	WaitingEndAfter    = 24 * time.Hour
+	clockJumpTolerance = 5 * time.Minute
+)
+
+// Bounds on what one session keeps.
+const (
+	MaxTools         = 100
+	MaxFinishedTools = 64
+	MaxSubagents     = 200
+	reminderAfter    = 8
+	maxFieldRunes    = 256
+)
+
+// Kinds of timeline changes.
+const (
+	ChangeSessionStarted  = "session_started" // data: source
+	ChangeState           = "state"           // data: from, to
+	ChangeSubagentStarted = "subagent_started"
+	ChangeSubagentEnded   = "subagent_ended"
+	ChangePlanCreated     = "plan_created" // data: plan, goal
+	ChangePlanRevised     = "plan_revised" // data: plan, reason
+	ChangeItem            = "item"         // data: id, status
+	ChangeItemAdded       = "item_added"   // data: id
+	ChangeReminded        = "reminded"
+	ChangeStopBlocked     = "stop_blocked" // data: ids
+)
+
+// Change is one entry for the timeline.
+type Change struct {
+	Kind string
+	Data map[string]string
+	At   time.Time
+}
+
+// ToolInFlight is a tool call that has started and not yet finished.
+type ToolInFlight struct {
+	ID        string
+	AgentID   string // empty for the main agent
+	Name      string
+	StartedAt time.Time // server receive time
+}
+
+// Subagent is a sub-agent of a session.
+type Subagent struct {
+	ID            string
+	Type          string
+	StartedAt     time.Time
+	LastEventAt   time.Time
+	EndedAt       *time.Time
+	EndedClientAt time.Time // client time of its SubagentStop
+}
+
+// Session is one agent session on one machine.
+type Session struct {
+	ID               int64
+	MachineID        int64
+	Harness          string
+	HarnessSessionID string
+
+	CWD, Project, Branch, Model string
+
+	State        State
+	StateSince   time.Time
+	StartedAt    time.Time
+	LastClientAt time.Time
+	LastEventAt  time.Time
+	LastChangeAt time.Time
+	EndedAt      *time.Time
+
+	Tools         []ToolInFlight
+	FinishedTools []string // the newest tool IDs that finished
+	// TurnEndClientAt is the client time of the last event that ended a turn.
+	// Tool starts older than it arrived too late to matter.
+	TurnEndClientAt time.Time
+	TurnEnded       bool
+	WaitingAgent    string // the sub-agent a waiting session waits on, if any
+
+	ToolCalls       int // finished main-agent calls
+	CallsSincePlan  int
+	BackgroundTasks int
+	Reminded        bool
+	BlockedThisTurn bool
+
+	Subagents []Subagent
+	Plan      *Plan   // the current plan
+	Archived  []*Plan // plans replaced since loading, for storage to save
+}
+
+// ApplyEvent updates the session with a hook event received at now. A session
+// with a zero StartedAt is registered by it.
+func ApplyEvent(s *Session, e hookproto.Event, now time.Time) (hookproto.Reply, []Change) {
+	t := begin(s, now)
+	if t.created {
+		s.StartedAt, s.State, s.StateSince = now, StateIdle, now
+		s.CWD, s.Project, s.Branch, s.Model = e.CWD, clip(e.Project), clip(e.Branch), clip(e.Model)
+	}
+	stale := order(s, e.At)
+	s.LastEventAt = now
+
+	var reply hookproto.Reply
+	main := e.AgentID == ""
+	ignored := false
+	switch e.Event {
+	case hookproto.EventPostToolUse, hookproto.EventPostToolUseFailure:
+		// A finished call is a fact whatever order it arrives in.
+		if main {
+			s.ToolCalls++
+			s.CallsSincePlan++
+		}
+		s.finishTool(e.ToolUseID)
+	case hookproto.EventPermissionDenied:
+		s.finishTool(e.ToolUseID)
+	case hookproto.EventPreToolUse:
+		ignored = s.startIsObsolete(e)
+	case hookproto.EventStop, hookproto.EventStopFailure, hookproto.EventInterrupt, hookproto.EventSessionEnd:
+		if main && e.At.After(s.TurnEndClientAt) {
+			s.TurnEndClientAt = e.At
+		}
+	}
+
+	switch {
+	case ignored:
+	case stale:
+		t.applyStale(e)
+	default:
+		reply.Block = t.apply(e)
+	}
+	// Tool starts are sent in the background, so a late one still counts.
+	if e.Event == hookproto.EventPreToolUse && !ignored && s.State != StateEnded {
+		s.startTool(e, now)
+	}
+
+	switch {
+	case e.Event == hookproto.EventSessionStart && main:
+		reply.Context = startContext(s, e.Source)
+	case e.Event == hookproto.EventSubagentStart:
+		reply.Context = SubagentText
+	case t.remind(e):
+		reply.Context = ReminderText
+	}
+
+	return reply, t.commit(e.Source)
+}
+
+// order records the client time of an event and reports whether the event is
+// older than one already applied.
+func order(s *Session, at time.Time) (stale bool) {
+	switch {
+	case at.IsZero():
+		return false
+	case !s.LastClientAt.IsZero() && at.Before(s.LastClientAt):
+		if s.LastClientAt.Sub(at) <= clockJumpTolerance {
+			return true
+		}
+		// The client's clock jumped back: forget times from the old clock.
+		s.TurnEndClientAt = time.Time{}
+		for i := range s.Subagents {
+			s.Subagents[i].EndedClientAt = time.Time{}
+		}
+	}
+	s.LastClientAt = at
+
+	return false
+}
+
+// transition collects the changes of one operation and reports the state
+// change from its net effect.
+type transition struct {
+	s       *Session
+	now     time.Time
+	created bool
+	from    State
+	since   time.Time
+	ended   *time.Time
+	changes []Change
+}
+
+func begin(s *Session, now time.Time) *transition {
+	return &transition{
+		s: s, now: now, created: s.StartedAt.IsZero(),
+		from: s.State, since: s.StateSince, ended: s.EndedAt,
+	}
+}
+
+func (t *transition) add(kind string, data map[string]string) {
+	t.changes = append(t.changes, Change{Kind: kind, Data: data, At: t.now})
+}
+
+func (t *transition) commit(source string) []Change {
+	s := t.s
+	switch {
+	case t.created:
+		started := Change{Kind: ChangeSessionStarted, Data: map[string]string{"source": clip(source)}, At: t.now}
+		t.changes = slices.Insert(t.changes, 0, started)
+		s.LastChangeAt, s.StateSince = t.now, t.now
+	case s.State != t.from:
+		t.add(ChangeState, map[string]string{"from": string(t.from), "to": string(s.State)})
+		s.LastChangeAt, s.StateSince = t.now, t.now
+	}
+	switch {
+	case s.State != StateEnded:
+		s.EndedAt = nil
+	case t.from == StateEnded && !t.created:
+		s.EndedAt = t.ended
+	default:
+		at := t.now
+		s.EndedAt = &at
+	}
+
+	return t.changes
+}
+
+// apply handles an event that is newer than everything seen before and returns
+// the reason when a stop is blocked.
+func (t *transition) apply(e hookproto.Event) (block string) {
+	s := t.s
+	main := e.AgentID == ""
+	// An unknown SubagentStop (compaction sends one) is only activity.
+	if e.Event == hookproto.EventSubagentStop && s.subagent(e.AgentID) == nil {
+		return ""
+	}
+	// Any new event reopens an ended session.
+	if s.State == StateEnded {
+		s.State = StateIdle
+	}
+	if main {
+		s.identify(e)
+	}
+
+	switch e.Event {
+	case hookproto.EventSessionStart:
+		if main && e.Source != "compact" {
+			t.endSubagents(e.At)
+			s.Tools, s.BackgroundTasks, s.BlockedThisTurn, s.TurnEnded = nil, 0, false, true
+			s.State = StateIdle
+		}
+	case hookproto.EventUserPromptSubmit:
+		if main {
+			t.newTurn()
+		}
+	case hookproto.EventPreToolUse:
+		t.noteWork(e)
+		if e.Tool == hookproto.ToolAskUserQuestion {
+			t.wait(e)
+		} else {
+			t.active(e)
+		}
+	case hookproto.EventPostToolUse, hookproto.EventPostToolUseFailure, hookproto.EventPermissionDenied:
+		t.noteWork(e)
+		t.active(e)
+	case hookproto.EventPermissionRequest:
+		t.wait(e)
+	case hookproto.EventNotification:
+		switch e.Notification {
+		case "permission_prompt", "elicitation_dialog", "agent_needs_input":
+			t.wait(e)
+		}
+	case hookproto.EventSubagentStart:
+		if !main {
+			t.touchSubagent(e, true)
+			if !s.waitingOnOther(e.AgentID) {
+				s.State = StateWorking
+			}
+		}
+	case hookproto.EventSubagentStop:
+		t.endSubagent(e.AgentID, e.At)
+		if s.State == StateWaiting && s.WaitingAgent == e.AgentID {
+			s.State = StateWorking
+		}
+		t.settle()
+	case hookproto.EventStop:
+		if main {
+			return t.stop(e)
+		}
+		t.touchSubagent(e, true)
+	case hookproto.EventStopFailure, hookproto.EventInterrupt:
+		if main {
+			t.endSubagents(e.At)
+			s.clearTools("")
+			s.BackgroundTasks, s.TurnEnded = 0, true
+			s.State = StateIdle
+		}
+	case hookproto.EventSessionEnd:
+		if main {
+			t.endSubagents(e.At)
+			s.Tools, s.BackgroundTasks, s.TurnEnded = nil, 0, true
+			s.State = StateEnded
+		}
+	}
+
+	return ""
+}
+
+// applyStale keeps the sub-agent list right for events that arrive out of
+// order; the session's state stays as it is.
+func (t *transition) applyStale(e hookproto.Event) {
+	switch {
+	case e.AgentID == "" || t.s.State == StateEnded:
+	case e.Event == hookproto.EventSubagentStop:
+		t.endSubagent(e.AgentID, e.At)
+	default:
+		t.touchSubagent(e, false)
+	}
+}
+
+func (t *transition) newTurn() {
+	s := t.s
+	s.BlockedThisTurn, s.TurnEnded = false, false
+	s.clearTools("")
+	if p := s.Plan; p != nil && p.Finished() {
+		p.WorkedAfter = true
+		if !p.Rearmed {
+			p.Rearmed, s.Reminded, s.CallsSincePlan = true, false, 0
+		}
+	}
+	s.State = StateWorking
+}
+
+// noteWork remembers that the main agent went on after finishing its plan.
+func (t *transition) noteWork(e hookproto.Event) {
+	if p := t.s.Plan; e.AgentID == "" && p != nil && p.Finished() && !isPlanTool(e.Tool) {
+		p.WorkedAfter = true
+	}
+}
+
+// active handles a tool starting or finishing.
+func (t *transition) active(e hookproto.Event) {
+	s := t.s
+	if e.AgentID == "" {
+		s.TurnEnded = false
+	} else {
+		t.touchSubagent(e, true)
+		if s.waitingOnOther(e.AgentID) {
+			return
+		}
+	}
+	s.State = StateWorking
+}
+
+// wait handles a question to the user.
+func (t *transition) wait(e hookproto.Event) {
+	s := t.s
+	if e.AgentID != "" {
+		t.touchSubagent(e, true)
+	}
+	// A notification without an agent follows a sub-agent's permission request.
+	if s.State != StateWaiting || e.AgentID != "" || e.Event != hookproto.EventNotification {
+		s.WaitingAgent = e.AgentID
+	}
+	s.State, s.StateSince = StateWaiting, t.now
+}
+
+// waitingOnOther reports whether a sub-agent's activity must leave the session
+// waiting: somebody else still needs the user.
+func (s *Session) waitingOnOther(agentID string) bool {
+	return s.State == StateWaiting && s.WaitingAgent != agentID
+}
+
+func (t *transition) stop(e hookproto.Event) string {
+	s := t.s
+	s.clearTools("")
+	s.BackgroundTasks, s.TurnEnded = e.BackgroundTasks, true
+	if ids := s.inProgress(); len(ids) > 0 && !e.StopHookActive && !s.BlockedThisTurn &&
+		e.BackgroundTasks == 0 && !s.running() {
+		s.BlockedThisTurn, s.TurnEnded = true, false
+		s.State = StateWorking
+		list := strings.Join(ids, ", ")
+		t.add(ChangeStopBlocked, map[string]string{"ids": list})
+
+		return stopText(list)
+	}
+	if s.BackgroundTasks > 0 || s.running() {
+		s.State = StateWorking
+	} else {
+		s.State = StateIdle
+	}
+
+	return ""
+}
+
+// settle makes a session idle once its turn is over and nothing runs any more.
+func (t *transition) settle() {
+	s := t.s
+	if s.State == StateWorking && s.TurnEnded && s.BackgroundTasks == 0 && !s.running() {
+		s.State = StateIdle
+	}
+}
+
+// remind reports whether this event must carry the reminder to make a plan.
+// Only finished calls can carry it: their hook waits for the reply.
+func (t *transition) remind(e hookproto.Event) bool {
+	s := t.s
+	finished := e.Event == hookproto.EventPostToolUse || e.Event == hookproto.EventPostToolUseFailure
+	if !finished || e.AgentID != "" || isPlanTool(e.Tool) || e.PermissionMode == "plan" ||
+		s.Reminded || s.CallsSincePlan < reminderAfter || (s.Plan != nil && !s.Plan.Rearmed) {
+		return false
+	}
+	s.Reminded = true
+	t.add(ChangeReminded, map[string]string{})
+
+	return true
+}
+
+func isPlanTool(name string) bool {
+	return name == hookproto.ToolPlanSet || name == hookproto.ToolPlanUpdate
+}
+
+func (s *Session) identify(e hookproto.Event) {
+	if e.CWD != "" {
+		s.CWD = e.CWD
+	}
+	if e.Project != "" {
+		s.Project, s.Branch = clip(e.Project), clip(e.Branch)
+	}
+	if e.Model != "" {
+		s.Model = clip(e.Model)
+	}
+}
+
+// startIsObsolete reports whether a tool start arrived after the tool, its
+// turn or its sub-agent was already over.
+func (s *Session) startIsObsolete(e hookproto.Event) bool {
+	if e.ToolUseID != "" && slices.Contains(s.FinishedTools, e.ToolUseID) {
+		return true
+	}
+	if e.At.IsZero() {
+		return false
+	}
+	// A large step back is a new client clock, which order has already handled.
+	if e.At.Before(s.TurnEndClientAt) {
+		return true
+	}
+	a := s.subagent(e.AgentID)
+
+	return a != nil && a.EndedAt != nil && e.At.Before(a.EndedClientAt)
+}
+
+func (s *Session) startTool(e hookproto.Event, now time.Time) {
+	if e.ToolUseID == "" || slices.ContainsFunc(s.Tools, func(t ToolInFlight) bool { return t.ID == e.ToolUseID }) {
+		return
+	}
+	s.Tools = append(s.Tools, ToolInFlight{ID: e.ToolUseID, AgentID: e.AgentID, Name: clip(e.Tool), StartedAt: now})
+	s.Tools = s.Tools[max(0, len(s.Tools)-MaxTools):]
+}
+
+func (s *Session) finishTool(id string) {
+	if id == "" {
+		return
+	}
+	s.Tools = slices.DeleteFunc(s.Tools, func(t ToolInFlight) bool { return t.ID == id })
+	if !slices.Contains(s.FinishedTools, id) {
+		s.FinishedTools = append(s.FinishedTools, id)
+		s.FinishedTools = s.FinishedTools[max(0, len(s.FinishedTools)-MaxFinishedTools):]
+	}
+}
+
+// clearTools drops the tools of one agent; "" is the main agent.
+func (s *Session) clearTools(agentID string) {
+	s.Tools = slices.DeleteFunc(s.Tools, func(t ToolInFlight) bool { return t.AgentID == agentID })
+}
+
+// CurrentTool is the longest-running tool of the main agent, or else of a
+// sub-agent.
+func CurrentTool(s *Session) (ToolInFlight, bool) {
+	var best ToolInFlight
+	found := false
+	for _, t := range s.Tools {
+		better := !found || (t.AgentID == "" && best.AgentID != "") ||
+			((t.AgentID == "") == (best.AgentID == "") && t.StartedAt.Before(best.StartedAt))
+		if better {
+			best, found = t, true
+		}
+	}
+
+	return best, found
+}
+
+func (s *Session) subagent(id string) *Subagent {
+	for i := range s.Subagents {
+		if s.Subagents[i].ID == id {
+			return &s.Subagents[i]
+		}
+	}
+
+	return nil
+}
+
+func (s *Session) running() bool {
+	return slices.ContainsFunc(s.Subagents, func(a Subagent) bool { return a.EndedAt == nil })
+}
+
+// touchSubagent records activity of a sub-agent, adding it if its start was
+// missed. An ended one is only revived by newer activity.
+func (t *transition) touchSubagent(e hookproto.Event, revive bool) {
+	s := t.s
+	if e.AgentID == "" {
+		return
+	}
+	a := s.subagent(e.AgentID)
+	if a == nil {
+		if len(s.Subagents) >= MaxSubagents {
+			// Make room by forgetting the oldest ended one.
+			i := max(0, slices.IndexFunc(s.Subagents, func(a Subagent) bool { return a.EndedAt != nil }))
+			s.Subagents = slices.Delete(s.Subagents, i, i+1)
+		}
+		s.Subagents = append(s.Subagents, Subagent{ID: e.AgentID, Type: clip(e.AgentType), StartedAt: t.now, LastEventAt: t.now})
+		t.add(ChangeSubagentStarted, map[string]string{"id": e.AgentID, "type": clip(e.AgentType)})
+
+		return
+	}
+	if a.EndedAt != nil {
+		if !revive {
+			return
+		}
+		a.EndedAt = nil
+	}
+	a.LastEventAt = t.now
+}
+
+func (t *transition) endSubagent(id string, clientAt time.Time) {
+	a := t.s.subagent(id)
+	if a == nil || a.EndedAt != nil {
+		return
+	}
+	at := t.now
+	a.EndedAt, a.EndedClientAt = &at, clientAt
+	t.s.clearTools(id)
+	t.add(ChangeSubagentEnded, map[string]string{"id": id})
+}
+
+func (t *transition) endSubagents(clientAt time.Time) {
+	for _, a := range t.s.Subagents {
+		t.endSubagent(a.ID, clientAt)
+	}
+}
+
+// Sweep applies the timeouts that are due at now. It returns changes only for
+// what belongs in the timeline; Unconfirmed, Pinned and Badges also change
+// with time alone.
+func Sweep(s *Session, now time.Time, idleEnd time.Duration) []Change {
+	if s.State == StateEnded {
+		return nil
+	}
+	t := begin(s, now)
+	s.Tools = slices.DeleteFunc(s.Tools, func(tool ToolInFlight) bool { return now.Sub(tool.StartedAt) >= LongRunningLimit })
+	expired := false
+	for _, a := range s.Subagents {
+		if a.EndedAt == nil && now.Sub(a.LastEventAt) >= SubagentTimeout {
+			t.endSubagent(a.ID, time.Time{})
+			expired = true
+		}
+	}
+	if expired {
+		t.settle()
+	}
+
+	silent := now.Sub(s.LastEventAt)
+	busy := s.running()
+	if s.State == StateWorking && !busy && silent >= UnconfirmedAfter && len(s.Tools) == 0 &&
+		(s.BackgroundTasks == 0 || silent >= LongRunningLimit) {
+		s.State, s.BackgroundTasks = StateQuiet, 0
+	}
+	resting := s.State == StateIdle || s.State == StateQuiet
+	if !busy && (resting && silent >= idleEnd || s.State == StateWaiting && silent >= WaitingEndAfter) {
+		s.State, s.Tools, s.BackgroundTasks = StateEnded, nil, 0
+	}
+
+	return t.commit("")
+}
+
+// Unconfirmed reports whether a working session has not been heard from for so
+// long that it may be dead.
+func Unconfirmed(s *Session, now time.Time) bool {
+	return s.State == StateWorking && now.Sub(s.LastEventAt) >= UnconfirmedAfter
+}
+
+// Pinned reports whether the session belongs on top because it waits for the user.
+func Pinned(s *Session, now time.Time) bool {
+	return s.State == StateWaiting && now.Sub(s.StateSince) < UnpinAfter
+}
+
+// clip makes a short label from agent-supplied text.
+func clip(v string) string {
+	v = clean(v, false)
+	if runes := []rune(v); len(runes) > maxFieldRunes {
+		return string(runes[:maxFieldRunes])
+	}
+
+	return v
+}
+
+// clean turns control characters into spaces and trims.
+func clean(v string, multiline bool) string {
+	v = strings.ToValidUTF8(v, "�")
+	if multiline {
+		v = strings.ReplaceAll(v, "\r\n", "\n")
+	}
+	v = strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) && (!multiline || r != '\n' && r != '\t') {
+			return ' '
+		}
+
+		return r
+	}, v)
+
+	return strings.TrimSpace(v)
+}
+
+func itoa(n int) string { return strconv.Itoa(n) }

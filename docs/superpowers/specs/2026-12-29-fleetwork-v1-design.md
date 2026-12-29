@@ -50,6 +50,7 @@ The **session** is the main entity; plans are an optional part of it. SQLite tab
 | quiet | was working, but no event for 15 min and no tool in flight |
 | ended | session end, `FW_IDLE_END_HOURS` (default 4) idle or quiet, or 24 h waiting |
 
+- **Silence** is measured from the last hook event the server received, by the server's clock.
 - **Long tool calls:** a running tool keeps the session "working" for up to 2 h. Hooks can't tell a long build from a killed machine, so after 15 min without any event the card is shown as unconfirmed ("no signal for 22 min, running Bash") and looks clearly different from a live one.
 - **Background work:** if a turn ends while background tasks are still running, the session stays "working" (unconfirmed after 15 min) and the stop is not blocked. Claude Code lists such tasks in its stop event; Codex doesn't, so there the session becomes idle.
 - **Late events:** each event carries the client's start time, and older events never overwrite a newer state.
@@ -100,8 +101,8 @@ Go instead of `sh` + `jq`: it is testable, shares types with the server, and nee
 
 - **Commands:** `configure` (saves URL and key to `~/.config/fleetwork/`, mode `0600`), `hook claude|codex`, `doctor`.
 - **Distribution:** Forgejo releases, built by GoReleaser for Linux and macOS (amd64, arm64) with `checksums.txt`. The Machines page flags clients older than the server.
-- **Privacy:** sends only an allowlist: event, IDs, cwd, project, branch, model, permission mode, tool **name**, notification type, sub-agent type, number of background tasks. Never prompts, tool inputs or outputs, or messages.
-- **Cost:** tool events that change nothing are limited to one per 10 s per session, with a local call count included. The client remembers the last state it sent, so anything that changes state goes out at once.
+- **Privacy:** sends only an allowlist: event, IDs, cwd, project, branch, model, permission mode, tool-use ID, tool **name**, notification type, sub-agent type, number of background tasks. Never prompts, tool inputs or outputs, or messages.
+- **Cost:** every tool start and finish is sent, with its ID so parallel tools are tracked separately. Starts run in the background and don't delay the agent; a finish waits for the reply, because it can carry the reminder.
 - **Failure:** 2 s limit, always exits 0. After a failure, routine tool events pause for 60 s. State changes and the hook for our own tools are always sent.
 - **Checks:** `doctor` tests the connection, key, versions, hooks, and that the MCP server is named `fleetwork`, which the hooks depend on.
 - **Safety:** A dead server or missing client never blocks an agent.
@@ -201,7 +202,7 @@ docker-compose.example.yml, .env.dist
 ## Verification
 
 - **Backend and client:** `golangci-lint fmt` and `run`, `go vet`, `go test -race ./...`. Tests must cover:
-  - state changes and timeouts with a fake clock; late, throttled and missing events; a long tool call
+  - state changes and timeouts with a fake clock; late and missing events; a long tool call
   - plan revision, a second task in one session, badges
   - registration after a server outage or a missed session start
   - key A can't touch key B's sessions, even with the same session ID; unknown sessions and sub-agent calls are rejected
