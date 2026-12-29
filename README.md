@@ -373,7 +373,18 @@ progress.
 
 ## Token cost
 
-<!-- token measurements: filled in after the end-to-end test -->
+Measured with version 0.1.0 as the difference in input tokens between two
+sessions that got the same one-line prompt, one with Fleetwork and one without:
+
+| Harness | Added to the context |
+|---|---|
+| Claude Code 2.1.358, Sonnet 5.6 | about 680 tokens |
+| Codex CLI 0.173.0 | about 70 tokens, without the plugin's skill |
+
+This is one measurement each, so take it as an order of magnitude. It is added
+once per session and is then part of the cached context. On top of it, each
+`plan_set` or `plan_update` costs what the agent writes in the call and a reply of
+one line. Hooks that only report activity add nothing.
 
 ## Known limits
 
