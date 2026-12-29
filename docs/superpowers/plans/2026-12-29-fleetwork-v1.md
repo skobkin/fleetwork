@@ -284,7 +284,7 @@ Use the `frontend-design` skill. Dense and calm; state is the strongest signal a
 
 **Files:** `internal/app/app.go`, `Dockerfile`, `.dockerignore`, `docker-compose.example.yml`, `.env.dist`, `.goreleaser.yaml`, `.woodpecker/{ci,release}.yaml`, `AGENTS.md`, `CLAUDE.md` (points to `AGENTS.md`), `README.md`.
 
-- [ ] Wire everything in `internal/app`; an in-process test covers login, machine creation, a hook event, `plan_set`, the WebSocket update and key revocation.
+- [x] Wire everything in `internal/app`; an in-process test covers login, machine creation, a hook event, `plan_set`, the WebSocket update and key revocation.
 - [ ] Dockerfile: Node build, Go build, final Alpine with the server only, uid 10001, `/data`, healthcheck on `/healthz`.
 - [ ] GoReleaser: `fleetwork-client` for linux and darwin, amd64 and arm64, `checksums.txt`, and `fleetwork-plugin_<version>.zip` holding the marketplace folder. Check with a snapshot build.
 - [ ] CI in the style of the reference repositories: format, lint, vet, race tests, frontend checks, builds; release on tags to Forgejo, Docker Hub and GHCR.
