@@ -39,7 +39,7 @@ func readJSON(t *testing.T, path string, v any) {
 }
 
 func command(harness, extra string) string {
-	return `sh -c 'exec 2>/dev/null; trap "exit 0" EXIT; ` +
+	return `exec sh -c 'exec 2>/dev/null; trap "exit 0" EXIT; ` +
 		`c=$(command -v fleetwork-client || echo "$HOME/.local/bin/fleetwork-client"); ` +
 		`[ -x "$c" ] && "$c" hook ` + harness + extra + `; exit 0'`
 }
