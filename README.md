@@ -28,7 +28,12 @@ certificate resolver `letsencrypt`; all three can be changed in `.env`.
    `docker-compose.yml` and [.env.dist](.env.dist) to `.env`.
 2. [Create the password hash](#password-hash).
 3. In `.env`, set `FW_PUBLIC_URL`, `FW_PASSWORD_HASH`, `FLEETWORK_DOMAIN` and
-   `FW_TRUSTED_PROXIES` (the subnet of the Traefik network).
+   `FW_TRUSTED_PROXIES`. The last one is the subnets of the Traefik network:
+
+   ```sh
+   docker network inspect traefik \
+       --format '{{range $i, $c := .IPAM.Config}}{{if $i}},{{end}}{{$c.Subnet}}{{end}}'
+   ```
 4. Start it with `docker compose up -d`.
 5. Open your `FW_PUBLIC_URL`, sign in, and add a machine on the Machines page.
 
@@ -40,7 +45,12 @@ The container runs as uid 10001 and keeps its database in `/data`. A named volum
 works as it is; give a bind-mounted directory to `10001:10001` first. To back it
 up, stop the container and copy the whole directory.
 
-To update, run `docker compose pull && docker compose up -d`. To build the image
+The example runs `skobkin/fleetwork:latest`. To pin a release, set
+`FLEETWORK_IMAGE` to its tag, which has no leading `v`: release `v0.1.0` is the
+image `skobkin/fleetwork:0.1.0`.
+
+To update, change that tag if you set one and run
+`docker compose pull && docker compose up -d`. To build the image
 yourself, run `docker build --build-arg VERSION=v0.1.0 -t fleetwork:local .` in
 a checkout of the release tag. The version is what the web interface uses to link
 to the matching client.
@@ -62,7 +72,25 @@ treats the `$` signs as variables and the server gets a broken hash.
 
 Instead of the variable, `FW_PASSWORD_HASH_FILE` can name a mounted file that
 holds either the line or the bare hash, readable by uid 10001. Changing the
-password ends all browser sessions.
+password ends all browser sessions and forgets all known devices.
+
+### Signing in
+
+Failed logins are limited per 15 minutes:
+
+- A browser that has signed in before is a known device, remembered by a cookie
+  for a year, also after you sign out. It has its own 5 failures. The cookie
+  never replaces the password, and at most 20 devices are kept.
+- Any other browser is limited to 5 failures per address (per /64 for IPv6).
+  A known device that used up its own 5 is treated this way too.
+- All unknown devices together get 300 failures, which slows down guessing from
+  many addresses.
+
+During such an attack a **new** device can be refused even with the right
+password, while known devices still get in. Then sign in from a known device, or
+block the attacker at your proxy and wait 15 minutes. Restarting the server
+(`docker compose restart fleetwork`) also clears the counters, but an ongoing
+attack fills them again, so sign in right away.
 
 ### Variables
 
@@ -79,14 +107,14 @@ stops it at startup, and an empty value counts as unset.
 | `FW_TRUSTED_PROXIES` | empty | Comma-separated addresses or CIDR ranges of reverse proxies whose `X-Forwarded-For` is believed. |
 | `FW_RETENTION_DAYS` | `30` | Days an ended session stays in the history. |
 | `FW_IDLE_END_HOURS` | `4` | Hours without a signal after which an idle or quiet session is ended. |
-| `FW_UI_SESSION_IDLE_DAYS` | `7` | A browser login ends after this many days without use. |
+| `FW_UI_SESSION_IDLE_DAYS` | `7` | A browser login ends after this many days without use; an open live page counts as use. |
 | `FW_UI_SESSION_MAX_DAYS` | `30` | A browser login ends after this many days in any case. |
 | `FW_LOG_LEVEL` | `info` | `debug`, `info`, `warn` or `error`. |
 | `FW_LOG_FORMAT` | `text` | `text` or `json`. |
 
-Set `FW_TRUSTED_PROXIES` behind a proxy. Failed logins are limited to 5 per
-address and 30 in total per 15 minutes; without the setting every visitor has the
-proxy's address.
+Set `FW_TRUSTED_PROXIES` behind a proxy. Without it every visitor has the
+proxy's address, so 5 failed logins by anyone block all unknown devices. The
+server logs a warning when this happens to be the case.
 
 ### Machines and keys
 
@@ -167,6 +195,7 @@ against `checksums.txt` as above), then unpack it into a folder that stays where
 it is, because Claude Code reads the plugin from it:
 
 ```sh
+mkdir -p ~/.local/share/fleetwork-plugin &&
 unzip fleetwork-plugin_*.zip -d ~/.local/share/fleetwork-plugin
 claude plugin marketplace add ~/.local/share/fleetwork-plugin
 claude plugin install fleetwork@fleetwork
@@ -210,6 +239,7 @@ codex plugin add fleetwork@fleetwork
 **From a release:** download `fleetwork-plugin_<version>.zip`, then:
 
 ```sh
+mkdir -p ~/.local/share/fleetwork-plugin &&
 unzip fleetwork-plugin_*.zip -d ~/.local/share/fleetwork-plugin
 codex plugin marketplace add ~/.local/share/fleetwork-plugin
 codex plugin add fleetwork@fleetwork
