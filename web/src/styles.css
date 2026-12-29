@@ -1036,6 +1036,14 @@ header .home {
   border-radius: 6px;
 }
 
+.update {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+
 .actions p {
   flex-basis: 100%;
 }

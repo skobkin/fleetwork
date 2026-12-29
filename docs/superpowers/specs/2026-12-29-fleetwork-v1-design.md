@@ -148,6 +148,8 @@ One plugin (`plugin/`) for both harnesses with the hooks and a short skill. Hook
 - **Machines:** add a machine, replace or revoke its key, or delete it; shows last use and client version. See below.
 - **Deleting a machine** removes its row and, by cascade, its key, sessions and history, after a confirmation. Writes and sweeps under way count as revoked. Open pages drop the sessions at once.
 - **Logo:** in the header it leads to the overview.
+- **Installable app:** a web app manifest, icons (rounded, maskable and Apple touch) and theme colours let a phone install the interface. No service worker, so no offline mode and no notifications. The API page has a link back, as an installed app has no back button.
+- **Version notice:** after a reconnect the page asks for the server's version again; if it differs from the one at page load, it offers to reload. It never reloads by itself, because a new key may be on screen.
 - **Live updates:** WebSocket sends a snapshot, then changes; reconnects with backoff and shows connection status.
 - Agent text is always rendered as plain text.
 

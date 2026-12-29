@@ -26,6 +26,7 @@ var assets = map[string]string{
 	"swagger-ui-bundle.js": "text/javascript; charset=utf-8",
 	"swagger-ui.css":       "text/css; charset=utf-8",
 	"start.js":             "text/javascript; charset=utf-8",
+	"page.css":             "text/css; charset=utf-8",
 	"LICENSE":              "text/plain; charset=utf-8",
 	"NOTICE":               "text/plain; charset=utf-8",
 }

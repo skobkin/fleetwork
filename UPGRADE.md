@@ -11,7 +11,8 @@ themselves are in [README.md](README.md#updating).
    afterwards: going back needs a backup from before the update.
 2. Update the server first.
 3. Update the client and the plugin on each machine. Both are optional.
-4. Reload open browser tabs once.
+4. Reload open browser tabs once. From 0.2.0 on, an open page offers to reload
+   by itself after an update.
 
 ### Without the new client and plugin
 

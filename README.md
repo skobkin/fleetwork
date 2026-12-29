@@ -162,6 +162,20 @@ Revoking a key ends the machine's open sessions and keeps their history.
 "Delete machine" on the Machines page removes the machine, its key and all its
 sessions, the history included. It can't be undone.
 
+## On your phone
+
+The web interface can be installed as an app: open it in the phone's browser and
+choose "Install app" or "Add to Home Screen" in the browser's menu.
+
+- It needs HTTPS.
+- On Android, Chrome has the app package built by a cloud service of Google,
+  which probably learns the address, name and icon of your server.
+- On iOS, sign in again inside the app.
+- Install it again after you change the host name.
+- Some browsers only add a shortcut that opens in the browser.
+
+There are no notifications and no offline mode.
+
 ## Installing on a machine
 
 Create a key for the machine first. Below, `https://fleetwork.example.com` and

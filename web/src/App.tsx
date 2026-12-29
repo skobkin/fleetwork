@@ -57,6 +57,36 @@ function ConnectionAnnouncement() {
   )
 }
 
+/**
+ * Says that the server is newer than this page. It never reloads by itself:
+ * someone may be reading a new key.
+ */
+function UpdateNotice() {
+  const version = useAuth((s) => s.me?.version)
+  const loaded = useAuth((s) => s.pageVersion)
+  const check = useAuth((s) => s.check)
+  const snapshots = useFleet((s) => s.snapshots)
+  // A reconnect may be to a server that has been updated.
+  useEffect(() => {
+    if (snapshots > 1) {
+      void check()
+    }
+  }, [snapshots, check])
+
+  return (
+    <div role="status">
+      {version && version !== loaded && (
+        <p class="warning update">
+          <span>Fleetwork was updated to {version}.</span>
+          <button type="button" onClick={() => location.reload()}>
+            Reload
+          </button>
+        </p>
+      )}
+    </div>
+  )
+}
+
 function Shell() {
   const path = usePath()
   const status = useFleet((s) => s.status)
@@ -122,6 +152,7 @@ function Shell() {
       </header>
       <ConnectionAnnouncement />
       <main id="content">
+        <UpdateNotice />
         {signOutFailed && (
           <p class="error" role="alert">
             Signing out failed. You are still signed in.

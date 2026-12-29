@@ -50,8 +50,17 @@ function load(): Values {
   return out as unknown as Values
 }
 
+// The page backgrounds, as in styles.css and index.html.
+const chrome = { dark: '#13171d', light: '#eef0f4' }
+
 function applyTheme(theme: Theme): void {
   document.documentElement.dataset.theme = theme
+  // The browser's own chrome: with the automatic theme each tag keeps the
+  // colour of its colour scheme.
+  for (const meta of document.querySelectorAll<HTMLMetaElement>('meta[name="theme-color"]')) {
+    const scheme = meta.getAttribute('media')?.includes('light') ? 'light' : 'dark'
+    meta.content = chrome[theme === 'auto' ? scheme : theme]
+  }
 }
 
 export const usePrefs = create<Prefs>()((set, get) => ({

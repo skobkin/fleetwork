@@ -36,6 +36,10 @@ func TestDocs(t *testing.T) {
 		t.Errorf("page: %d %q", page.Code, csp)
 	}
 	body := page.Body.String()
+	// An installed app has no back button of the browser.
+	if !strings.Contains(body, `href="/">Back to Fleetwork</a>`) {
+		t.Errorf("no way back: %s", body)
+	}
 	// No inline script or style, and nothing from elsewhere.
 	if regexp.MustCompile(`<script(?: [^>]*)?>\s*[^<\s]|<style| style=| on\w+=|//`).MatchString(body) {
 		t.Errorf("page: %s", body)

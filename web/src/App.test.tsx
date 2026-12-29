@@ -40,7 +40,7 @@ beforeEach(() => {
   )
   FakeSocket.all = []
   vi.stubGlobal('WebSocket', FakeSocket)
-  useAuth.setState({ status: 'unknown', me: null })
+  useAuth.setState({ status: 'unknown', me: null, pageVersion: null })
   useFleet.getState().reset()
   usePrefs.getState().set({ state: '', machine: '', project: '', harness: '', query: '', itemText: false, withPlan: false, group: 'none', quickRuns: true })
   visit('/')
@@ -780,6 +780,48 @@ describe('header', () => {
     render(<App />)
     await screen.findByLabelText('Password')
     expect(screen.queryByRole('link')).toBeNull()
+  })
+})
+
+describe('a new server version', () => {
+  const reconnect = () => act(() => FakeSocket.last.send({ type: 'snapshot', server_time: at(), sessions: [] }))
+  const asked = (): number => calls.filter((c) => c === 'GET /api/v1/me').length
+  const notice = () => screen.queryByText(/Fleetwork was updated to/)
+
+  it('is announced after a reconnect, on every page, and loaded only on request', async () => {
+    await open('/')
+    const reload = vi.fn()
+    vi.stubGlobal('location', { protocol: 'http:', host: 'localhost', pathname: '/', reload })
+    expect(asked()).toBe(1)
+    replies['GET /api/v1/me'] = () => [200, { ...me, version: 'v1.1.0' }]
+    await reconnect()
+    const text = await screen.findByText('Fleetwork was updated to v1.1.0.')
+    expect(text.closest('[role="status"]')).not.toBeNull()
+    expect(reload).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('button', { name: 'Reload' }))
+    expect(reload).toHaveBeenCalledOnce()
+    vi.unstubAllGlobals()
+  })
+
+  it('stays announced when the page changes', async () => {
+    await open('/')
+    replies['GET /api/v1/me'] = () => [200, { ...me, version: 'v1.1.0' }]
+    await reconnect()
+    await screen.findByText('Fleetwork was updated to v1.1.0.')
+    fireEvent.click(screen.getByRole('link', { name: 'Machines' }))
+    expect(notice()).not.toBeNull()
+  })
+
+  it.each([
+    ['the version is the same', 200],
+    ['the version cannot be fetched', 500]
+  ])('is not announced when %s', async (_, status) => {
+    await open('/')
+    replies['GET /api/v1/me'] = () => [status, status === 200 ? me : {}]
+    await reconnect()
+    await waitFor(() => expect(asked()).toBe(2))
+    await act(() => new Promise((r) => setTimeout(r, 20)))
+    expect(notice()).toBeNull()
   })
 })
 

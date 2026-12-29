@@ -1,0 +1,8 @@
+/* What Fleetwork adds to Swagger UI, which has a light page. */
+.back {
+  display: inline-block;
+  margin: 0.5rem 1rem;
+  padding: 0.5rem 0;
+  color: #1f57a8;
+  font: 0.875rem/1.45 system-ui, sans-serif;
+}

@@ -12,6 +12,13 @@ import (
 //go:embed all:dist
 var dist embed.FS
 
+// The files a browser asks for to install the interface as an app. Their names
+// stay the same from one version to the next, so they are checked every time.
+var appFiles = map[string]bool{
+	"manifest.webmanifest": true, "favicon.svg": true, "apple-touch-icon.png": true,
+	"icon-192.png": true, "icon-512.png": true, "icon-maskable-512.png": true,
+}
+
 // Handler serves the embedded files. Paths that are not files get index.html,
 // so that the application's own routes survive a reload.
 func Handler() http.Handler {
@@ -19,6 +26,11 @@ func Handler() http.Handler {
 	if err != nil {
 		panic(err) // The directory is embedded above.
 	}
+
+	return handler(files)
+}
+
+func handler(files fs.FS) http.Handler {
 	index, err := fs.ReadFile(files, "index.html")
 	if err != nil {
 		panic(err)
@@ -40,9 +52,16 @@ func Handler() http.Handler {
 
 			return
 		}
-		if asset {
+		switch {
+		case asset:
 			// Asset names carry a content hash.
 			w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
+		case appFiles[name]:
+			w.Header().Set("Cache-Control", "no-cache")
+		}
+		// Not every system knows this type.
+		if name == "manifest.webmanifest" {
+			w.Header().Set("Content-Type", "application/manifest+json")
 		}
 		http.ServeFileFS(w, r, files, name) //nolint:gosec // Cleaned above, and confined to the embedded files.
 	})
