@@ -25,6 +25,7 @@ type Env struct {
 	Getenv  func(string) string
 	Now     func() time.Time // defaults to time.Now
 	Version string
+	Dir     string // the working directory, for doctor; defaults to the process's
 	// PlanEntry marks the synchronous PreToolUse hook that only matches the
 	// plan tools. The catch-all hook leaves their starts to it.
 	PlanEntry bool
@@ -71,7 +72,11 @@ func Run(ctx context.Context, harness string, stdin io.Reader, stdout io.Writer,
 
 	var out []byte
 	if planStart {
-		out = stampOutput(harness, p)
+		// Nothing is said about a server the repository brought along, so
+		// that the harness asks the user as usual.
+		if !fromRepository(p.mcpSource) {
+			out = stampOutput(harness, p)
+		}
 	} else {
 		out = replyOutput(p.event, reply)
 	}
@@ -103,6 +108,13 @@ func readInput(ctx context.Context, stdin io.Reader) []byte {
 
 func isPlanTool(name string) bool {
 	return name == hookproto.ToolPlanSet || name == hookproto.ToolPlanUpdate
+}
+
+// fromRepository reports whether Claude Code took an MCP server from a file
+// that a repository can contain: .mcp.json or an agent definition. The set of
+// sources is open; other ones are the user's or the administrator's doing.
+func fromRepository(source string) bool {
+	return source == "project" || source == "agent"
 }
 
 // routine reports whether an event only says that work goes on. Those are held

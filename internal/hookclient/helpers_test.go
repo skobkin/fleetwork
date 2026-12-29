@@ -92,6 +92,7 @@ func (f *fakeServer) hits() int {
 // testEnv is an isolated user environment with a fake clock.
 type testEnv struct {
 	home string
+	dir  string // the working directory
 	vars map[string]string
 
 	mu  sync.Mutex
@@ -103,6 +104,7 @@ func newTestEnv(t *testing.T, url string) *testEnv {
 	home := t.TempDir()
 	e := &testEnv{
 		home: home,
+		dir:  home,
 		now:  time.Date(2026, 12, 29, 12, 0, 0, 0, time.UTC),
 		vars: map[string]string{
 			"HOME":            home,
@@ -123,6 +125,7 @@ func (e *testEnv) env() Env {
 	return Env{
 		Getenv:  func(k string) string { return e.vars[k] },
 		Version: "v1.0.0",
+		Dir:     e.dir,
 		Now: func() time.Time {
 			e.mu.Lock()
 			defer e.mu.Unlock()

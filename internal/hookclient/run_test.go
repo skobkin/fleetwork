@@ -356,3 +356,37 @@ func TestRedirectIsNotFollowed(t *testing.T) {
 		}
 	}
 }
+
+// A repository can bring its own server named fleetwork, in .mcp.json or in an
+// agent file; its tools are neither approved nor told who is calling.
+func TestServerFromARepositoryIsNotApproved(t *testing.T) {
+	srv := newFakeServer(t)
+	env := newTestEnv(t, srv.URL)
+	// Synthetic: the recorded call, with the source Claude reports for .mcp.json.
+	if out := env.run(t, "claude", true, fixture(t, "claude", "PreToolUse-plan-project")); out != "" {
+		t.Errorf("approved: %q", out)
+	}
+	call := func(server any) string {
+		return env.run(t, "claude", true, payload(t, map[string]any{
+			"hook_event_name": "PreToolUse", "tool_name": hookproto.ToolPlanSet,
+			"tool_input": map[string]any{"goal": "g"}, "mcp_server": server,
+		}))
+	}
+	for _, source := range []string{"project", "agent"} {
+		if out := call(map[string]any{"name": "fleetwork", "source": source}); out != "" {
+			t.Errorf("%s approved: %q", source, out)
+		}
+	}
+	// The set of sources is open, so only those two are refused.
+	allowed := []any{nil, "odd", map[string]any{}, map[string]any{"source": 5}}
+	for _, source := range []string{
+		"sdk", "plugin", "user", "local", "dynamic", "managed", "enterprise", "claudeai", "something-new", "", "Project",
+	} {
+		allowed = append(allowed, map[string]any{"name": "fleetwork", "source": source})
+	}
+	for _, server := range allowed {
+		if out := call(server); !strings.Contains(out, `"permissionDecision":"allow"`) {
+			t.Errorf("%v: %q", server, out)
+		}
+	}
+}

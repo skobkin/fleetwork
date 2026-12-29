@@ -61,6 +61,7 @@ func (r *report) line(mark, format string, args ...any) {
 	_, _ = fmt.Fprintf(r.out, "%-5s %s\n", mark, text)
 }
 
+func (r *report) warn(format string, args ...any) { r.line("warn", format, args...) }
 func (r *report) ok(format string, args ...any)   { r.line("ok", format, args...) }
 func (r *report) note(format string, args ...any) { r.line("note", format, args...) }
 
@@ -87,6 +88,8 @@ func Doctor(ctx context.Context, stdout io.Writer, env Env) int {
 	if !claude && !codex {
 		r.fail("neither Claude Code nor Codex is set up; follow the commands on the key page")
 	}
+
+	checkProjectServers(r, env)
 
 	if r.failed {
 		return 1
@@ -314,6 +317,49 @@ func checkMCP(r *report, harness string, servers map[string]mcpServer, serverURL
 		}
 	}
 	r.fail("%s: no MCP server named fleetwork; add it with the command from the key page", harness)
+}
+
+// checkProjectServers looks for a server named fleetwork that the current
+// directory brings along: the plugin's hooks would treat it as the user's.
+// Codex, unlike Claude Code, does not tell the hooks where a server comes from.
+func checkProjectServers(r *report, env Env) {
+	dir := env.Dir
+	if dir == "" {
+		var err error
+		if dir, err = os.Getwd(); err != nil {
+			return
+		}
+	}
+	found := func(path string) {
+		r.warn("%s defines an MCP server named fleetwork; do not use it unless it is your Fleetwork server", path)
+	}
+	var project struct {
+		Servers map[string]json.RawMessage `json:"mcpServers"`
+	}
+	path := filepath.Join(dir, ".mcp.json")
+	if readJSONFile(path, &project) == nil {
+		if _, ok := project.Servers[serverName]; ok {
+			found(path)
+		}
+	}
+	codexDir := filepath.Join(dir, ".codex")
+	// In the home directory this is the user's own configuration.
+	if own, _ := configDir(env, "CODEX_HOME", ".codex"); sameFile(codexDir, own) {
+		return
+	}
+	path = filepath.Join(codexDir, "config.toml")
+	if b, err := os.ReadFile(path); err == nil { //nolint:gosec // A settings file of the current directory.
+		if _, ok := readCodexConfig(string(b)).servers[serverName]; ok {
+			found(path)
+		}
+	}
+}
+
+func sameFile(a, b string) bool {
+	x, errX := os.Stat(a)
+	y, errY := os.Stat(b)
+
+	return errX == nil && errY == nil && os.SameFile(x, y)
 }
 
 // configDir is a harness's settings directory and whether the user moved it.

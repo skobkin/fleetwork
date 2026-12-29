@@ -21,6 +21,7 @@ type hookCall struct {
 	event, sessionID, agentID, agentType, cwd, model, permissionMode string
 	source, tool, toolUseID, notification                            string
 	rawTool                                                          string // decides approval
+	mcpSource                                                        string // where Claude Code got the tool's server from
 	stopHookActive                                                   bool
 	backgroundTasks                                                  int
 	toolInput                                                        json.RawMessage // only goes back to the harness
@@ -60,6 +61,12 @@ func parse(raw []byte) (hookCall, bool) {
 		p.stopHookActive = false
 	}
 	p.backgroundTasks = running(fields["background_tasks"])
+	var server struct {
+		Source string `json:"source"`
+	}
+	if json.Unmarshal(fields["mcp_server"], &server) == nil {
+		p.mcpSource = server.Source
+	}
 
 	return p, true
 }
