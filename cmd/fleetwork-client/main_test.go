@@ -1,0 +1,38 @@
+package main
+
+import (
+	"bytes"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func TestCommands(t *testing.T) {
+	home := t.TempDir()
+	vars := map[string]string{"HOME": home, "XDG_STATE_HOME": filepath.Join(home, "state")}
+	exec := func(stdin string, args ...string) (int, string, string) {
+		var out, errOut bytes.Buffer
+		code := run(args, strings.NewReader(stdin), &out, &errOut, func(k string) string { return vars[k] })
+
+		return code, out.String(), errOut.String()
+	}
+
+	// hook is silent and succeeds whatever it is given.
+	for _, args := range [][]string{{"hook"}, {"hook", "claude"}, {"hook", "nope"}, {"hook", "codex", "plan", "x"}} {
+		if code, out, errOut := exec("garbage", args...); code != 0 || out != "" || errOut != "" {
+			t.Errorf("%v: %d %q %q", args, code, out, errOut)
+		}
+	}
+	for _, args := range [][]string{{}, {"frobnicate"}, {"configure", "--nope"}, {"configure"}, {"doctor", "x"}} {
+		if code, _, errOut := exec("", args...); code != 1 || errOut == "" {
+			t.Errorf("%v: %d %q", args, code, errOut)
+		}
+	}
+	if code, out, _ := exec("", "doctor"); code != 1 || !strings.Contains(out, "configure") {
+		t.Errorf("doctor without config: %d %q", code, out)
+	}
+	code, out, errOut := exec("fw_key\n", "configure", "--url", "https://fw.example.test", "--key", "-")
+	if code != 0 || !strings.Contains(out, "client.json") || strings.Contains(out+errOut, "fw_key") {
+		t.Errorf("configure: %d %q %q", code, out, errOut)
+	}
+}
