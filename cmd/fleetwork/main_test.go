@@ -3,10 +3,13 @@ package main
 import (
 	"bytes"
 	"context"
+	"errors"
 	"io"
+	"io/fs"
 	"log/slog"
 	"net"
 	"net/http"
+	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -152,12 +155,17 @@ func TestListenErrorNamesTheVariable(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	path := filepath.Join(t.TempDir(), "f.db")
 	environ := []string{
 		"FW_PUBLIC_URL=https://fw.example.com", "FW_PASSWORD_HASH=" + hash,
-		"FW_DB_PATH=" + filepath.Join(t.TempDir(), "f.db"), "FW_LISTEN_ADDR=" + taken.Addr().String(),
+		"FW_DB_PATH=" + path, "FW_LISTEN_ADDR=" + taken.Addr().String(),
 	}
 	err = run(context.Background(), []string{"serve"}, environ, strings.NewReader(""), io.Discard, io.Discard)
 	if err == nil || !strings.Contains(err.Error(), "FW_LISTEN_ADDR") || strings.Contains(err.Error(), taken.Addr().String()) {
 		t.Errorf("%v", err)
+	}
+	// SQLite removes its log when the last connection closes.
+	if _, err := os.Stat(path + "-wal"); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("the database was left open: %v", err)
 	}
 }
