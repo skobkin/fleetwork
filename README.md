@@ -536,6 +536,8 @@ one line. Hooks that only report activity add nothing.
   they catch a damaged download, not a tampered release. This matters more with
   automatic updates: whoever controls that host or this repository can run code
   on your machines. Turn them off if that is too much trust.
+- A client in a directory on a network file system such as NFS may be unable to
+  update itself, because it can't lock the directory. Update it by hand.
 
 ## Licence
 
