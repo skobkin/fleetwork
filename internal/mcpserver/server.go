@@ -33,7 +33,7 @@ const (
 	setDescription = "Create or revise this session's plan, shown live to the user. " +
 		"Use short items. Keep ids to keep history; omitted unfinished items are cancelled. " +
 		"Only the user's dashboard changes, so call it in plan mode too, with planning steps as items."
-	updateDescription = "Change items of the plan. Put several status changes into one call. " +
+	updateDescription = "Change items of the plan. Put all changes of one reply into one call: parallel calls may apply in any order. " +
 		"Use blocked when waiting for the user."
 
 	statusSchema = `{"type":"string","enum":["pending","in_progress","blocked","done","cancelled"]}`
@@ -126,7 +126,8 @@ func tool(name, description, schema string) *mcp.Tool {
 		Meta: mcp.Meta{"anthropic/alwaysLoad": true},
 		// The tools write only to the user's dashboard, never to the project.
 		// Without the read-only hint Claude Code asks before each call in plan
-		// mode, whatever the allow rules say.
+		// mode, whatever the allow rules say. It also runs read-only calls of
+		// one reply in parallel, hence the advice in updateDescription.
 		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true, DestructiveHint: &no, OpenWorldHint: &no},
 	}
 }
