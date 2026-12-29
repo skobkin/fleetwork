@@ -185,9 +185,9 @@ machinekey.Generate() (key, prefix string, hash [32]byte, err error) // "fw_" + 
 machinekey.Split(key string) (prefix string, hash [32]byte, ok bool)
 ```
 
-- [ ] Tests: session round trip; the same harness session ID under two machines gives two sessions; key replacement keeps sessions; revocation ends open sessions; retention deletes children too; reopening the file keeps data; two concurrent `WithSession` calls lose nothing (`-race`).
-- [ ] `fleetwork keys list` and `keys revoke <machine>`, with a test that a second `Store` on the same file sees the revocation at once.
-- [ ] Implement, run the Go checks, commit `feat: add storage and machine keys`.
+- [x] Tests: session round trip; the same harness session ID under two machines gives two sessions; key replacement keeps sessions; revocation ends open sessions; retention deletes children too; reopening the file keeps data; two concurrent `WithSession` calls lose nothing (`-race`).
+- [x] `fleetwork keys list` and `keys revoke <machine>`, with a test that a second `Store` on the same file sees the revocation at once.
+- [x] Implement, run the Go checks, commit `feat: add storage and machine keys`.
 
 ### Task 4: Router and contract files
 

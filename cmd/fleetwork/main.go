@@ -27,7 +27,9 @@ import (
 const usage = `usage: fleetwork <command>
 
   serve                  run the server
-  hash-password          print a password hash for FW_PASSWORD_HASH`
+  hash-password          print a password hash for FW_PASSWORD_HASH
+  keys list              list machines and their keys
+  keys revoke <machine>  revoke a machine's key and end its sessions`
 
 const shutdownTimeout = 10 * time.Second
 
@@ -50,6 +52,8 @@ func run(ctx context.Context, args, environ []string, stdin io.Reader, stdout, s
 		return serve(ctx, environ, stderr)
 	case "hash-password":
 		return hashPassword(stdin, stdout, stderr)
+	case "keys":
+		return keys(ctx, args[1:], environ, stdout)
 	default:
 		return errors.New(usage)
 	}

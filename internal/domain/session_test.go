@@ -619,3 +619,18 @@ func TestSweepIdleEnd(t *testing.T) {
 	r.sweep()
 	r.want(StateEnded)
 }
+
+func TestEnd(t *testing.T) {
+	r := in(t, StateWorking)
+	r.apply(hookproto.EventSubagentStart, agent("a1"))
+	r.apply(hookproto.EventPreToolUse, tool("Bash"), use("t1"))
+	changes := End(r.s, r.now.Add(time.Minute))
+	r.want(StateEnded)
+	r.wantTools()
+	if r.s.EndedAt == nil || r.s.Subagents[0].EndedAt == nil || !slices.Contains(kinds(changes), ChangeState) {
+		t.Errorf("%+v %+v", r.s, changes)
+	}
+	if changes := End(r.s, r.now.Add(time.Hour)); len(changes) != 0 {
+		t.Errorf("ended twice: %+v", changes)
+	}
+}

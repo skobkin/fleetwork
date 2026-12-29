@@ -601,6 +601,18 @@ func Sweep(s *Session, now time.Time, idleEnd time.Duration) []Change {
 	return t.commit("")
 }
 
+// End closes a session at once, as when its machine's key is revoked.
+func End(s *Session, now time.Time) []Change {
+	if s.State == StateEnded {
+		return nil
+	}
+	t := begin(s, now)
+	t.endSubagents(time.Time{})
+	s.State, s.Tools, s.BackgroundTasks = StateEnded, nil, 0
+
+	return t.commit("")
+}
+
 // Unconfirmed reports whether a working session has not been heard from for so
 // long that it may be dead.
 func Unconfirmed(s *Session, now time.Time) bool {
