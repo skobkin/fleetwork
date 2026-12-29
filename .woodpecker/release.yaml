@@ -27,9 +27,11 @@ steps:
     commands:
       - ci/check-plugin-version.sh "$CI_COMMIT_TAG"
 
+  # After the image: a push can be repeated, so the release appears only once
+  # the image is there.
   - name: release-forgejo
     image: ghcr.io/goreleaser/goreleaser:v2.20.7
-    depends_on: [plugin-version]
+    depends_on: [release-docker]
     environment:
       GOTOOLCHAIN: go1.27.5+auto
       GITEA_TOKEN:

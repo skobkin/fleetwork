@@ -81,6 +81,8 @@ changelog:
 
 release:
   prerelease: auto
+  # A release that failed half-way can be run again.
+  replace_existing_artifacts: true
   gitea:
     owner: skobkin
     name: fleetwork

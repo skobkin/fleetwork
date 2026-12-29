@@ -42,6 +42,16 @@ npm ci && npm run lint && npm run typecheck && npm run test && npm run build
   names, `.goreleaser.yaml`. Change them together.
 - English comments, Conventional Commits.
 
+## Woodpecker settings
+
+The repository owner sets these in Woodpecker:
+
+- Require approval for pull requests from others before their pipelines run.
+- Limit the secrets `GITEA_TOKEN`, `DOCKER_LOGIN`, `DOCKER_TOKEN`, `GHCR_LOGIN`
+  and `GHCR_TOKEN` to tag events.
+- Allow `woodpeckerci/plugin-docker-buildx:6` as a privileged plugin
+  (`WOODPECKER_PLUGINS_PRIVILEGED`).
+
 ## Releasing
 
 1. Set the same `version` in `plugin/.claude-plugin/plugin.json` and
