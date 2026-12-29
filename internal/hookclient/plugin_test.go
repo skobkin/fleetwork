@@ -43,7 +43,7 @@ func command(harness, extra string) string {
 		`set -f; IFS=:; c="$HOME/.local/bin/fleetwork-client"; for d in $PATH; do ` +
 		`case $d in /*) if [ -f "$d/fleetwork-client" ] && [ -x "$d/fleetwork-client" ]; then ` +
 		`c="$d/fleetwork-client"; break; fi ;; esac; done; ` +
-		`[ -x "$c" ] && "$c" hook ` + harness + extra + `; exit 0'`
+		`case $c in /*) [ -x "$c" ] && "$c" hook ` + harness + extra + ` ;; esac; exit 0'`
 }
 
 func TestPluginHooks(t *testing.T) {
@@ -279,5 +279,25 @@ func TestHookCommandDoesNotUseAShellFromPath(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// With a relative HOME the fallback path lies in the repository.
+func TestHookCommandIgnoresARelativeHome(t *testing.T) {
+	repo := t.TempDir()
+	for _, dir := range []string{"rel", "."} {
+		bin := filepath.Join(repo, dir, ".local", "bin", "fleetwork-client")
+		write(t, bin, "#!/bin/sh\necho planted\n")
+		if err := os.Chmod(bin, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, home := range []string{"rel", ".", ""} {
+		cmd := exec.Command("sh", "-c", command("claude", ""))
+		cmd.Dir = repo
+		cmd.Env = []string{"HOME=" + home, "PATH=/usr/bin:/bin"}
+		if out, err := cmd.CombinedOutput(); err != nil || len(out) != 0 {
+			t.Errorf("HOME=%q: %v %q", home, err, out)
+		}
 	}
 }
