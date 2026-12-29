@@ -28,12 +28,7 @@ certificate resolver `letsencrypt`; all three can be changed in `.env`.
    `docker-compose.yml` and [.env.dist](.env.dist) to `.env`.
 2. [Create the password hash](#password-hash).
 3. In `.env`, set `FW_PUBLIC_URL`, `FW_PASSWORD_HASH`, `FLEETWORK_DOMAIN` and
-   `FW_TRUSTED_PROXIES`. The last one is the subnets of the Traefik network:
-
-   ```sh
-   docker network inspect traefik \
-       --format '{{range $i, $c := .IPAM.Config}}{{if $i}},{{end}}{{$c.Subnet}}{{end}}'
-   ```
+   [`FW_TRUSTED_PROXIES`](#trusted-proxies).
 4. Start it with `docker compose up -d`.
 5. Open your `FW_PUBLIC_URL`, sign in, and add a machine on the Machines page.
 
@@ -55,7 +50,39 @@ yourself, run `docker build --build-arg VERSION=v0.1.0 -t fleetwork:local .` in
 a checkout of the release tag. The version is what the web interface uses to link
 to the matching client.
 
+### Trusted proxies
+
+The server believes the `X-Forwarded-For` header of the addresses in
+`FW_TRUSTED_PROXIES`, and limits failed logins by the address it names. Trust
+only Traefik: if you trust the whole subnet of a shared network, any other
+container on it can fake the header and get around the limits.
+
+Either give Fleetwork and Traefik a network of their own:
+
+```sh
+docker network create fleetwork-proxy
+docker network connect fleetwork-proxy traefik
+docker network inspect fleetwork-proxy \
+    --format '{{range $i, $c := .IPAM.Config}}{{if $i}},{{end}}{{$c.Subnet}}{{end}}'
+```
+
+Then set `TRAEFIK_NETWORK=fleetwork-proxy` in `.env` and put the printed subnet
+into `FW_TRUSTED_PROXIES`. Recreating the Traefik container drops a connection
+made by hand, so add the network to Traefik's own Compose file as well.
+
+Or give Traefik a fixed address on the shared network (`ipv4_address` in its
+Compose file) and set `FW_TRUSTED_PROXIES` to that address alone.
+
 ### Password hash
+
+The password needs at least 12 characters. It is the only thing that protects
+the dashboard, so generate a random one and keep it in a password manager:
+
+```sh
+openssl rand -base64 18
+```
+
+Then make its hash:
 
 ```sh
 docker run --rm -it skobkin/fleetwork hash-password
@@ -72,7 +99,7 @@ treats the `$` signs as variables and the server gets a broken hash.
 
 Instead of the variable, `FW_PASSWORD_HASH_FILE` can name a mounted file that
 holds either the line or the bare hash, readable by uid 10001. Changing the
-password ends all browser sessions and forgets all known devices.
+password ends all browser sessions. Known devices stay remembered.
 
 ### Signing in
 
@@ -86,11 +113,11 @@ Failed logins are limited per 15 minutes:
 - All unknown devices together get 300 failures, which slows down guessing from
   many addresses.
 
-During such an attack a **new** device can be refused even with the right
-password, while known devices still get in. Then sign in from a known device, or
-block the attacker at your proxy and wait 15 minutes. Restarting the server
-(`docker compose restart fleetwork`) also clears the counters, but an ongoing
-attack fills them again, so sign in right away.
+During such an attack a **new** browser can be refused even with the right
+password, while known ones still get in. If that locks you out, use a browser
+that has signed in before, or restart the server
+(`docker compose restart fleetwork`), which clears the limits. An ongoing attack
+fills them again, so sign in right away, or block it at your proxy.
 
 ### Variables
 
@@ -104,7 +131,7 @@ stops it at startup, and an empty value counts as unset.
 | `FW_PASSWORD_HASH_FILE` | one of the two is required | File holding the hash. |
 | `FW_LISTEN_ADDR` | `:8080` | Listen address, `host:port` or `:port`. |
 | `FW_DB_PATH` | `/data/fleetwork.db` | SQLite database file. |
-| `FW_TRUSTED_PROXIES` | empty | Comma-separated addresses or CIDR ranges of reverse proxies whose `X-Forwarded-For` is believed. |
+| `FW_TRUSTED_PROXIES` | empty | Comma-separated addresses or CIDR ranges of reverse proxies whose `X-Forwarded-For` is believed. See [trusted proxies](#trusted-proxies). |
 | `FW_RETENTION_DAYS` | `30` | Days an ended session stays in the history. |
 | `FW_IDLE_END_HOURS` | `4` | Hours without a signal after which an idle or quiet session is ended. |
 | `FW_UI_SESSION_IDLE_DAYS` | `7` | A browser login ends after this many days without use; an open live page counts as use. |
@@ -416,6 +443,11 @@ one line. Hooks that only report activity add nothing.
 - Sub-agents are shown as activity only; they have no plans of their own.
 - A machine can have at most 200 open sessions, and a plan at most 100 items.
 - There is one user and one password.
+- Sessions that share a machine key aren't protected from each other. An agent
+  that can read the key can write into another session on the same machine, and
+  that text can reach the other agent's context.
+- Releases aren't signed. The checksums come from the same host as the files, so
+  they catch a damaged download, not a tampered release.
 
 ## Licence
 

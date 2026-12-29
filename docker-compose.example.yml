@@ -1,7 +1,12 @@
 # Fleetwork behind Traefik. Copy this file to docker-compose.yml and .env.dist
 # to .env, fill in .env, then run: docker compose up -d
 #
-# No port is published: Traefik reaches the container over its network.
+# No port is published: Traefik reaches the container over its network. Best is
+# a network that only Traefik and Fleetwork use, so that no other container is
+# within FW_TRUSTED_PROXIES:
+#   docker network create fleetwork-proxy
+#   docker network connect fleetwork-proxy traefik
+# then set TRAEFIK_NETWORK=fleetwork-proxy in .env (see the README).
 
 services:
   fleetwork:
