@@ -47,8 +47,12 @@ npm ci && npm run lint && npm run typecheck && npm run test && npm run build
 The repository owner sets these in Woodpecker:
 
 - Require approval for pull requests from others before their pipelines run.
-- Limit the secrets `GITEA_TOKEN`, `DOCKER_LOGIN`, `DOCKER_TOKEN`, `GHCR_LOGIN`
-  and `GHCR_TOKEN` to tag events.
+- Limit the secrets `GITEA_TOKEN`, `DOCKER_LOGIN`, `DOCKER_TOKEN`, `GHCR_LOGIN`,
+  `GHCR_TOKEN`, `INSTANCE_BASE_URL` and `INSTANCE_TOKEN` to tag events. All must
+  exist before a tag is pushed: a missing one stops the whole tag pipeline.
+- Limit `INSTANCE_BASE_URL` (`https://host[:port]`, or `off` to disable
+  announcements) and `INSTANCE_TOKEN` (scope `write:statuses`) to the image
+  `skobkin/woodpecker-mastodon-post` too.
 - Allow `woodpeckerci/plugin-docker-buildx:6` as a privileged plugin
   (`WOODPECKER_PLUGINS_PRIVILEGED`).
 
@@ -60,6 +64,9 @@ push the tag. No file needs a version change.
 The tag publishes the client and plugin to a Forgejo release and the server image
 to Docker Hub and GHCR. `ci/check-release-tag.sh` fails the pipeline if the tag
 is not `X.Y.Z`.
+
+`.woodpecker/announce.yaml` then posts the release and its notes to the Fediverse.
+If that fails, post by hand: restarting the pipeline runs the release again.
 
 The plugin manifests have no `version` on purpose: with one, Claude Code ignores
 plugin changes until it is raised. Without it, Claude Code goes by the commit.

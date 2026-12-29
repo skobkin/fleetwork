@@ -1,0 +1,40 @@
+# Announces a release on the Fediverse after release.yaml published it, with
+# skobkin/woodpecker-mastodon-post: it reads the release notes from the forge, cuts
+# them to max_chars and posts Markdown where the instance supports it.
+# Settings: https://git.skobk.in/skobkin/woodpecker-mastodon-post
+#
+# Nothing waits for this. A failed announcement is ignored, but a step that can't
+# start (the image pull fails, say) still turns the pipeline red. Nothing is retried
+# either way: post by hand then. Restarting the pipeline would run the release again.
+#
+# Secrets: INSTANCE_BASE_URL (https://host[:port], or "off" to disable the
+# announcement) and INSTANCE_TOKEN (scope write:statuses). Both must exist before a
+# tag is pushed: with a from_secret it can't resolve, Woodpecker starts no workflow
+# of the pipeline, release included. Both may be restricted to the image
+# skobkin/woodpecker-mastodon-post; the step must then keep to settings alone (no
+# commands, entrypoint or environment).
+when:
+  - event: tag
+
+# release.yaml fails for a tag that can't be released, so such a tag is not
+# announced either.
+depends_on:
+  - release
+
+# The repository is not needed: the notes come from the forge API.
+skip_clone: true
+
+steps:
+  - name: announce
+    image: skobkin/woodpecker-mastodon-post:0.2.0
+    failure: ignore
+    settings:
+      server_url:
+        from_secret: INSTANCE_BASE_URL
+      token:
+        from_secret: INSTANCE_TOKEN
+      # The instance's own limit applies too, if it is lower.
+      max_chars: 2500
+      # The changelog entries start with commit hashes, which say nothing in a post.
+      strip_commits: true
+      hashtags: "#fleetwork #release #update #selfhosted #ClaudeCode #Codex #AI #agents"
