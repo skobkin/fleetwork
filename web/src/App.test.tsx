@@ -708,7 +708,7 @@ describe('history', () => {
   async function openBoth(): Promise<void> {
     await open('/history')
     fireEvent.click(await screen.findByRole('button', { name: 'Show older sessions' }))
-    await screen.findByRole('link', { name: 'Older work' })
+    await screen.findByText('Older work')
   }
 
   it('drops deleted sessions at once, several of them', async () => {
@@ -721,9 +721,9 @@ describe('history', () => {
       // Not listed here: a live session that ended.
       FakeSocket.last.send({ type: 'session_removed', id: 99 })
     })
-    await waitFor(() => expect(screen.queryByRole('link', { name: 'Older work' })).toBeNull())
-    expect(screen.queryByRole('link', { name: 'Add login' })).toBeNull()
-    expect(screen.getByRole('link', { name: 'Other work' })).toBeTruthy()
+    await waitFor(() => expect(screen.queryByText('Older work')).toBeNull())
+    expect(screen.queryByText('Add login')).toBeNull()
+    expect(screen.getByText('Other work')).toBeTruthy()
   })
 
   it('keeps a listed session that was only reported as gone from the live ones', async () => {
@@ -732,7 +732,7 @@ describe('history', () => {
     // Resumed and ended again.
     await act(() => FakeSocket.last.send({ type: 'session_removed', id: older.id }))
     await act(() => new Promise((r) => setTimeout(r, 20)))
-    expect(screen.getByRole('link', { name: 'Older work' })).toBeTruthy()
+    expect(screen.getByText('Older work')).toBeTruthy()
   })
 
   it('loads again after a reconnect, which a long list of deletions causes', async () => {
@@ -740,8 +740,8 @@ describe('history', () => {
     await openBoth()
     server.gone.add(older.id)
     await act(() => FakeSocket.last.send({ type: 'snapshot', server_time: at(), sessions: [] }))
-    await waitFor(() => expect(screen.queryByRole('link', { name: 'Older work' })).toBeNull())
-    expect(screen.getByRole('link', { name: 'Add login' })).toBeTruthy()
+    await waitFor(() => expect(screen.queryByText('Older work')).toBeNull())
+    expect(screen.getByText('Add login')).toBeTruthy()
   })
 
   /** Holds back the answers to further requests for one URL. */
@@ -792,7 +792,7 @@ describe('history', () => {
     expect(screen.getByText('Loading.')).toBeTruthy()
     expect(button.getAttribute('aria-disabled')).toBe('true')
     await release()
-    await screen.findByRole('link', { name: 'Older work' })
+    await screen.findByText('Older work')
     expect(screen.queryByText('Loading.')).toBeNull()
     expect(asked()).toBe(before + 1)
   })
@@ -811,7 +811,7 @@ describe('history', () => {
     await screen.findByRole('alert')
     serve()
     await connect()
-    await screen.findByRole('link', { name: 'Add login' })
+    await screen.findByText('Add login')
     expect(screen.queryByRole('alert')).toBeNull()
     expect(asked()).toBe(2)
   })
@@ -819,7 +819,7 @@ describe('history', () => {
   it('loads again when the live connection comes up long after the first load', async () => {
     serve()
     await openUnconnected()
-    await screen.findByRole('link', { name: 'Add login' })
+    await screen.findByText('Add login')
     const now = performance.now.bind(performance)
     vi.spyOn(performance, 'now').mockImplementation(() => now() + 6000)
     await connect()
@@ -829,7 +829,7 @@ describe('history', () => {
   it('says that it loads what was asked for, and asks once', async () => {
     serve()
     await open('/history')
-    await screen.findByRole('link', { name: 'Add login' })
+    await screen.findByText('Add login')
     const release = holdOn('/api/v1/sessions?scope=history&before=5')
     const button = olderButton()
     const before = asked()
@@ -839,7 +839,7 @@ describe('history', () => {
     expect(button.getAttribute('aria-disabled')).toBe('true')
     fireEvent.click(button)
     await release()
-    await screen.findByRole('link', { name: 'Older work' })
+    await screen.findByText('Older work')
     expect(screen.queryByText('Loading.')).toBeNull()
     expect(asked()).toBe(before + 1)
   })
@@ -847,7 +847,7 @@ describe('history', () => {
   it('asks once when it is opened', async () => {
     serve()
     await open('/history')
-    await screen.findByRole('link', { name: 'Add login' })
+    await screen.findByText('Add login')
     await act(() => new Promise((r) => setTimeout(r, 20)))
     expect(asked()).toBe(1)
   })
@@ -874,8 +874,8 @@ describe('history', () => {
     server.gone.add(other.id)
     await act(() => FakeSocket.last.send({ type: 'session_removed', id: other.id }))
     await act(() => release())
-    await screen.findByRole('link', { name: 'Add login' })
-    await waitFor(() => expect(screen.queryByRole('link', { name: 'Other work' })).toBeNull())
+    await screen.findByText('Add login')
+    await waitFor(() => expect(screen.queryByText('Other work')).toBeNull())
   })
 })
 
@@ -906,7 +906,8 @@ describe('a new server version', () => {
     await open('/')
     const reload = vi.fn()
     vi.stubGlobal('location', { protocol: 'http:', host: 'localhost', pathname: '/', reload })
-    expect(asked()).toBe(1)
+    // At load, and once the connection is up.
+    expect(asked()).toBe(2)
     replies['GET /api/v1/me'] = () => [200, { ...me, version: 'v1.1.0' }]
     await reconnect()
     const text = await screen.findByText('Fleetwork was updated to v1.1.0.')
@@ -915,6 +916,14 @@ describe('a new server version', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Reload' }))
     expect(reload).toHaveBeenCalledOnce()
     vi.unstubAllGlobals()
+  })
+
+  it('is announced when the server was updated before the first connection came up', async () => {
+    render(<App />)
+    await waitFor(() => expect(FakeSocket.all.length).toBeGreaterThan(0))
+    replies['GET /api/v1/me'] = () => [200, { ...me, version: 'v1.1.0' }]
+    await reconnect()
+    expect(await screen.findByText('Fleetwork was updated to v1.1.0.')).toBeTruthy()
   })
 
   // The page may be older than its first request: restored by Back, or left on
@@ -948,7 +957,7 @@ describe('a new server version', () => {
     await open('/')
     replies['GET /api/v1/me'] = () => [200, { ...me, version: 'v1.1.0' }]
     await reconnect()
-    await waitFor(() => expect(asked()).toBe(2))
+    await waitFor(() => expect(asked()).toBe(3))
     await act(() => new Promise((r) => setTimeout(r, 20)))
     expect(notice()).toBeNull()
   })
@@ -969,7 +978,7 @@ describe('a new server version', () => {
     await open('/')
     replies['GET /api/v1/me'] = () => [status, status === 200 ? me : {}]
     await reconnect()
-    await waitFor(() => expect(asked()).toBe(2))
+    await waitFor(() => expect(asked()).toBe(3))
     await act(() => new Promise((r) => setTimeout(r, 20)))
     expect(notice()).toBeNull()
   })

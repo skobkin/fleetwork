@@ -66,9 +66,10 @@ function UpdateNotice() {
   const loaded = pageVersion()
   const check = useAuth((s) => s.check)
   const snapshots = useFleet((s) => s.snapshots)
-  // A reconnect may be to a server that has been updated.
+  // A connection may be to a server that has been updated, also the first one:
+  // it can come up long after the page has loaded.
   useEffect(() => {
-    if (snapshots > 1) {
+    if (snapshots > 0) {
       void check()
     }
   }, [snapshots, check])
