@@ -14,38 +14,49 @@ const pauseFor = 60 * time.Second
 // The pause is the only state, shared by all hook processes through one file.
 // Every failure to read or write it means "not paused".
 
-func pausePath(env Env) string {
-	dir := xdgDir(env, "XDG_STATE_HOME", ".local/state")
-	if dir == "" {
-		return ""
+// pausePaths lists where the pause file may be: the state directory, and the
+// runtime directory for when that one cannot be written.
+func pausePaths(env Env) []string {
+	var paths []string
+	for _, dir := range []string{xdgDir(env, "XDG_STATE_HOME", ".local/state"), env.Getenv("XDG_RUNTIME_DIR")} {
+		if filepath.IsAbs(dir) {
+			paths = append(paths, filepath.Join(dir, "fleetwork", "pause-until"))
+		}
 	}
 
-	return filepath.Join(dir, "fleetwork", "pause-until")
+	return paths
 }
 
 func paused(env Env) bool {
-	b, err := os.ReadFile(pausePath(env))
-	if err != nil {
-		return false
+	for _, path := range pausePaths(env) {
+		b, err := os.ReadFile(path) //nolint:gosec // The client's own state file.
+		if err != nil {
+			continue
+		}
+		ns, err := strconv.ParseInt(strings.TrimSpace(string(b)), 10, 64)
+		if err != nil {
+			continue
+		}
+		// More than a whole pause left means the clock was set back.
+		if left := time.Unix(0, ns).Sub(env.now()); left > 0 && left <= pauseFor {
+			return true
+		}
 	}
-	ns, err := strconv.ParseInt(strings.TrimSpace(string(b)), 10, 64)
-	if err != nil {
-		return false
-	}
-	left := time.Unix(0, ns).Sub(env.now())
 
-	// More than a whole pause left means the clock was set back.
-	return left > 0 && left <= pauseFor
+	return false
 }
 
 func pause(env Env) {
-	if path := pausePath(env); path != "" {
-		_ = writeFile(path, []byte(strconv.FormatInt(env.now().Add(pauseFor).UnixNano(), 10)))
+	until := []byte(strconv.FormatInt(env.now().Add(pauseFor).UnixNano(), 10))
+	for _, path := range pausePaths(env) {
+		if writeFile(path, until) == nil {
+			return
+		}
 	}
 }
 
 func resume(env Env) {
-	if path := pausePath(env); path != "" {
+	for _, path := range pausePaths(env) {
 		_ = os.Remove(path)
 	}
 }

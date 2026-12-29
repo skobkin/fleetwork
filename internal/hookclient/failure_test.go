@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -224,5 +225,50 @@ func TestParallelProcessesShareThePause(t *testing.T) {
 	files, err := os.ReadDir(filepath.Join(env.vars["XDG_STATE_HOME"], "fleetwork"))
 	if err != nil || len(files) != 1 {
 		t.Errorf("state files: %v %v", files, err)
+	}
+}
+
+func TestPauseFallsBackToTheRuntimeDirectory(t *testing.T) {
+	var requests atomic.Int32
+	release := make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		requests.Add(1)
+		_, _ = io.Copy(io.Discard, r.Body)
+		select {
+		case <-release:
+		case <-r.Context().Done():
+		}
+	}))
+	t.Cleanup(srv.Close)
+	t.Cleanup(func() { close(release) })
+	env := newTestEnv(t, srv.URL)
+	env.vars["XDG_RUNTIME_DIR"] = filepath.Join(env.home, "run")
+	if err := os.WriteFile(env.vars["XDG_STATE_HOME"], nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	env.run(t, "claude", false, payload(t, nil))
+	start := time.Now()
+	env.run(t, "claude", false, payload(t, nil))
+	if d := time.Since(start); d > time.Second || requests.Load() != 1 {
+		t.Errorf("not paused: %s, %d requests", d, requests.Load())
+	}
+}
+
+func TestSuccessEndsAPauseInTheRuntimeDirectory(t *testing.T) {
+	srv := newFakeServer(t)
+	env := newTestEnv(t, srv.URL)
+	env.vars["XDG_RUNTIME_DIR"] = filepath.Join(env.home, "run")
+	if err := os.WriteFile(env.vars["XDG_STATE_HOME"], nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	srv.answer(500, "{}")
+	env.run(t, "claude", false, fixture(t, "claude", "Stop"))
+	srv.answer(200, "{}")
+	env.run(t, "claude", false, fixture(t, "claude", "Stop"))
+	before := srv.count()
+	env.run(t, "claude", false, payload(t, nil))
+	if srv.count() != before+1 {
+		t.Error("still paused after a success")
 	}
 }
