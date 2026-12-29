@@ -135,6 +135,17 @@ func TestPluginHooks(t *testing.T) {
 	}
 }
 
+// Each of these puts a question to the user, which the server shows as waiting.
+func TestPluginReportsQuestions(t *testing.T) {
+	var f hookFile
+	readJSON(t, "plugin/hooks/claude.json", &f)
+	got := strings.Split(f.Hooks[hookproto.EventNotification][0].Matcher, "|")
+	want := []string{"permission_prompt", "elicitation_dialog", "elicitation_url_dialog", "agent_needs_input"}
+	if !slices.Equal(got, want) {
+		t.Errorf("notifications: %v", got)
+	}
+}
+
 func TestPluginManifests(t *testing.T) {
 	// Both harnesses load hooks/hooks.json by default, which would add to these.
 	if _, err := os.Stat("../../plugin/hooks/hooks.json"); err == nil {

@@ -24,8 +24,10 @@ func asks(e hookproto.Event) bool {
 	case hookproto.EventPreToolUse:
 		return e.Tool == hookproto.ToolAskUserQuestion
 	case hookproto.EventNotification:
-		return e.Notification == "permission_prompt" || e.Notification == "elicitation_dialog" ||
-			e.Notification == "agent_needs_input"
+		switch e.Notification {
+		case "permission_prompt", "elicitation_dialog", "elicitation_url_dialog", "agent_needs_input":
+			return true
+		}
 	}
 
 	return false

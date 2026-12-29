@@ -73,7 +73,7 @@ The **session** is the main entity; plans are an optional part of it. SQLite tab
 | `PreToolUse` | yes | yes | working, tool in flight; `AskUserQuestion` sets waiting |
 | `PostToolUse`, `PostToolUseFailure` | yes | `PostToolUse` only | working, tool finished |
 | `PermissionRequest` | yes | yes | waiting |
-| `Notification` (`permission_prompt`, `elicitation_dialog`, `agent_needs_input`) | documented | no | waiting |
+| `Notification` (`permission_prompt`, `elicitation_dialog`, `elicitation_url_dialog`, `agent_needs_input`) | documented | no | waiting |
 | `SubagentStart`, `SubagentStop` | yes | yes | sub-agent list; an unknown `SubagentStop` is ignored (compaction sends one) |
 | `Stop` | yes | yes | idle, or working if background tasks remain |
 | `StopFailure`, `Interrupt` | documented | `Interrupt` documented | idle |

@@ -162,6 +162,7 @@ func TestEventTable(t *testing.T) {
 		{"permission denied", hookproto.EventPermissionDenied, []opt{tool("Bash"), use("t1")}, StateWorking},
 		{"notify permission", hookproto.EventNotification, []opt{notification("permission_prompt")}, StateWaiting},
 		{"notify elicitation", hookproto.EventNotification, []opt{notification("elicitation_dialog")}, StateWaiting},
+		{"notify elicitation by URL", hookproto.EventNotification, []opt{notification("elicitation_url_dialog")}, StateWaiting},
 		{"notify input", hookproto.EventNotification, []opt{notification("agent_needs_input")}, StateWaiting},
 		{"notify other", hookproto.EventNotification, []opt{notification("idle_prompt")}, keep},
 		{"subagent start", hookproto.EventSubagentStart, []opt{agent("a1")}, StateWorking},
