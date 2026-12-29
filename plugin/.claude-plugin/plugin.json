@@ -1,6 +1,5 @@
 {
   "name": "fleetwork",
-  "version": "0.1.0",
   "description": "Shows this agent's plan and status on your Fleetwork dashboard",
   "author": {
     "name": "skobkin"

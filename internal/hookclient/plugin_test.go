@@ -162,16 +162,17 @@ func TestPluginManifests(t *testing.T) {
 	if codex.Name != "fleetwork" || codex.Hooks != "./hooks/codex.json" || codex.Skills != "./skills/" {
 		t.Errorf("codex: %+v", codex)
 	}
-	if claude.Version != codex.Version || claude.Version == "" {
-		t.Errorf("versions %q %q", claude.Version, codex.Version)
-	}
 	var market struct {
 		Name    string
-		Plugins []struct{ Name, Source string }
+		Plugins []struct{ Name, Source, Version string }
 	}
 	readJSON(t, ".claude-plugin/marketplace.json", &market)
 	if market.Name != "fleetwork" || len(market.Plugins) != 1 || market.Plugins[0].Source != "./plugin" {
-		t.Errorf("marketplace: %+v", market)
+		t.Fatalf("marketplace: %+v", market)
+	}
+	// With a version, Claude Code ignores plugin changes until it is raised.
+	if claude.Version != "" || codex.Version != "" || market.Plugins[0].Version != "" {
+		t.Errorf("versions %q %q %q, want none", claude.Version, codex.Version, market.Plugins[0].Version)
 	}
 	skill, err := os.ReadFile("../../plugin/skills/fleetwork/SKILL.md")
 	if err != nil {

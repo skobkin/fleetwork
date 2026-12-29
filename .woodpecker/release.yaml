@@ -22,7 +22,7 @@ clone:
       tags: true
 
 steps:
-  # Nothing is published unless the tag is X.Y.Z and the plugin manifests carry it.
+  # Nothing is published unless the tag is X.Y.Z.
   - name: release-tag
     image: alpine:3.25
     commands:
