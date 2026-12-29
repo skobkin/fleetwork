@@ -8,7 +8,7 @@ export function PreviousPlan({ session: s }: { session: Summary }) {
 
   return (
     <p class="note">
-      Previous: <bdi>{s.goal}</bdi>, {s.counts.done} of {s.counts.total} done
+      Previous: <bdi>{s.goal}</bdi>, {s.counts.total === 0 ? 'cancelled' : `${s.counts.done} of ${s.counts.total} done`}
     </p>
   )
 }

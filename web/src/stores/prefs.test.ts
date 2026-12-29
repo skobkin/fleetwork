@@ -12,6 +12,13 @@ describe('preferences', () => {
     expect(document.documentElement.dataset.theme).toBe('light')
   })
 
+  it('keep the finished state filter across a reload', async () => {
+    vi.resetModules()
+    ;(await import('./prefs')).usePrefs.getState().set({ state: 'finished' })
+    vi.resetModules()
+    expect((await import('./prefs')).usePrefs.getState().state).toBe('finished')
+  })
+
   it('fall back to the defaults when the stored value is unusable', async () => {
     localStorage.setItem('fleetwork.prefs', '{"group":"colour","sort":7,"theme":"neon"')
     vi.resetModules()

@@ -181,6 +181,12 @@ describe('overview', () => {
     expect(row.querySelector('.current')).toBeNull()
   })
 
+  it('says that a previous plan was cancelled rather than count nothing', async () => {
+    const counts = { total: 0, done: 0, in_progress: 0, blocked: 0, pending: 0, cancelled: 2 }
+    await open('/', [recent({ plan_over: true, goal: 'Add login', counts })])
+    expect(screen.getByRole('article').textContent).toContain('Previous: Add login, cancelled')
+  })
+
   it('names the new badges', async () => {
     await open('/', [recent({ badges: ['left_in_progress'] })])
     expect(screen.getByText('Left in progress').dataset.badge).toBe('left_in_progress')
