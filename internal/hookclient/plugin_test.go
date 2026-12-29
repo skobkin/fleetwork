@@ -1,6 +1,7 @@
 package hookclient
 
 import (
+	"bytes"
 	"encoding/json"
 	"maps"
 	"os"
@@ -38,8 +39,9 @@ func readJSON(t *testing.T, path string, v any) {
 }
 
 func command(harness, extra string) string {
-	return `sh -c 'c=$(command -v fleetwork-client || echo "$HOME/.local/bin/fleetwork-client"); ` +
-		`[ -x "$c" ] && exec "$c" hook ` + harness + extra + `; exit 0'`
+	return `sh -c 'exec 2>/dev/null; trap "exit 0" EXIT; ` +
+		`c=$(command -v fleetwork-client || echo "$HOME/.local/bin/fleetwork-client"); ` +
+		`[ -x "$c" ] && "$c" hook ` + harness + extra + `; exit 0'`
 }
 
 func TestPluginHooks(t *testing.T) {
@@ -154,5 +156,37 @@ func TestHookCommandWithoutClient(t *testing.T) {
 	out, err = cmd.CombinedOutput()
 	if err != nil || string(out) != "hook codex plan\n" {
 		t.Errorf("%v %q", err, out)
+	}
+}
+
+// Both harnesses read exit code 2 as "block", so no way for the client to die
+// may reach them.
+func TestHookCommandSurvivesACrashingClient(t *testing.T) {
+	for name, script := range map[string]string{
+		"exit 2":        "echo crash >&2; exit 2",
+		"killed":        "echo crash >&2; kill -KILL $$",
+		"segfault":      "kill -SEGV $$",
+		"aborted":       "kill -ABRT $$",
+		"not a program": "",
+	} {
+		t.Run(name, func(t *testing.T) {
+			home := t.TempDir()
+			bin := filepath.Join(home, ".local", "bin", "fleetwork-client")
+			content := "#!/bin/sh\n" + script + "\n"
+			if script == "" {
+				content = "#!/does/not/exist\n"
+			}
+			write(t, bin, content)
+			if err := os.Chmod(bin, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			cmd := exec.Command("sh", "-c", command("claude", ""))
+			cmd.Env = []string{"HOME=" + home, "PATH=/usr/bin:/bin"}
+			var stdout, stderr bytes.Buffer
+			cmd.Stdout, cmd.Stderr = &stdout, &stderr
+			if err := cmd.Run(); err != nil || stdout.Len() != 0 || stderr.Len() != 0 {
+				t.Errorf("%v, stdout %q, stderr %q", err, stdout.String(), stderr.String())
+			}
+		})
 	}
 }
