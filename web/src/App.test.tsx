@@ -1079,6 +1079,97 @@ describe('machines', () => {
     await waitFor(() => expect(document.body.textContent).not.toContain(machineKey.key))
   })
 
+  /** Shows the key of dev-vm, on a server that can then lose the machine. */
+  async function withKey(): Promise<{ gone: () => void }> {
+    deletable()
+    replies['POST /api/v1/machines/2/key'] = () => [200, machineKey]
+    const row = await openRow('dev-vm')
+    fireEvent.click(within(row).getByRole('button', { name: 'Replace key' }))
+    confirm(row, 'Yes, replace')
+    await screen.findByText(machineKey.key)
+
+    return { gone: () => void replies['DELETE /api/v1/machines/2']!() }
+  }
+  const changed = () => act(() => FakeSocket.last.send({ type: 'machines_changed' }))
+  const shown = () => screen.queryByText(machineKey.key)
+  const rowOf = (name: string) => screen.getByRole('heading', { name }).closest('li')!
+
+  /** Asks to delete a machine and says yes. */
+  async function sayYes(name: string): Promise<void> {
+    const start = within(rowOf(name)).getByRole<HTMLButtonElement>('button', { name: 'Delete machine' })
+    await waitFor(() => expect(start.disabled).toBe(false))
+    fireEvent.click(start)
+    confirm(rowOf(name), 'Yes, delete')
+  }
+
+  /** From now on a request is carried out, and its answer lost or held back. */
+  function intercept(match: string, then: (answer: Response) => Promise<Response>): void {
+    const plain = fetch
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string, init?: RequestInit) => {
+        const answer = await plain(url, init)
+
+        return `${init?.method ?? 'GET'} ${url}` === match ? then(answer) : answer
+      })
+    )
+  }
+
+  it('hides the key of a machine that was deleted elsewhere', async () => {
+    const server = await withKey()
+    server.gone()
+    await changed()
+    await waitFor(() => expect(shown()).toBeNull())
+  })
+
+  it('hides the key when the answer to the deletion is lost, and moves the focus on', async () => {
+    await withKey()
+    intercept('DELETE /api/v1/machines/2', () => Promise.reject(new TypeError('network')))
+    await sayYes('dev-vm')
+    await waitFor(() => expect(screen.queryByRole('heading', { name: 'dev-vm' })).toBeNull())
+    expect(shown()).toBeNull()
+    await focused(() => rowOf('old laptop'))
+  })
+
+  it('moves the focus without waiting for the list after a deletion', async () => {
+    deletable()
+    await open('/machines')
+    await screen.findByRole('heading', { name: 'dev-vm' })
+    hangOn('/api/v1/machines')
+    await sayYes('dev-vm')
+    await focused(() => rowOf('old laptop'))
+  })
+
+  it('keeps a new key when a list asked for before it comes back without the machine', async () => {
+    replies['POST /api/v1/machines'] = () => [201, machineKey]
+    await open('/machines')
+    await screen.findByRole('heading', { name: 'dev-vm' })
+    let release = (): void => {}
+    let held = false
+    intercept('GET /api/v1/machines', async (answer) => {
+      if (!held) {
+        held = true
+        await new Promise<void>((r) => (release = r))
+      }
+
+      return answer
+    })
+    // Under way, and from before the machine was added.
+    const lists = replies['GET /api/v1/machines']!
+    replies['GET /api/v1/machines'] = () => [200, { machines: machines.machines.slice(1) }]
+    await changed()
+    await waitFor(() => expect(held).toBe(true))
+    // The list after the creation fails, so that only the old one arrives.
+    fireEvent.input(screen.getByLabelText('Machine name'), { target: { value: 'dev-vm' } })
+    replies['GET /api/v1/machines'] = () => [500, {}]
+    fireEvent.click(screen.getByRole('button', { name: 'Add machine' }))
+    await screen.findByText(machineKey.key)
+    replies['GET /api/v1/machines'] = lists
+    await act(() => release())
+    await act(() => new Promise((r) => setTimeout(r, 20)))
+    expect(shown()).not.toBeNull()
+  })
+
   it('asks for the client of the server version or newer, and offers an optional check', async () => {
     replies['POST /api/v1/machines/2/key'] = () => [200, machineKey]
     const row = await openRow('dev-vm')

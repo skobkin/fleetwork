@@ -138,20 +138,37 @@ export function Machines() {
   const [busy, setBusy] = useState(false)
   const title = useRef<HTMLHeadingElement>(null)
   const list = useRef<HTMLUListElement>(null)
-  /** Where the latest deleted machine was in the list. */
-  const [deleted, setDeleted] = useState<{ at: number } | null>(null)
+  /** The machine asked to be deleted, and its place in the list. */
+  const leaving = useRef<{ id: number; at: number } | null>(null)
+  // Lists are numbered as they are asked for, to tell an old answer from a new
+  // one: the number of the latest request, of the latest answer shown (or that
+  // must not be shown any more), and of the request that was the latest when
+  // the shown key arrived.
+  const lists = useRef({ asked: 0, shown: 0, key: 0 })
   // Set at once: a second click can come before the buttons are disabled.
   const running = useRef(false)
 
   const fail = (e: unknown): void => setError(e instanceof Error ? e.message : 'That did not work.')
+  // Fetches the list and shows it, and forgets the key of a machine that is not
+  // on it, unless the key may be of a machine newer than the list.
+  const fetchList = useCallback(async (): Promise<void> => {
+    const number = ++lists.current.asked
+    const found = (await api.machines()).machines
+    if (number <= lists.current.shown) {
+      return
+    }
+    lists.current.shown = number
+    setMachines(found)
+    setLoadError('')
+    setCreated((c) => (c && number > lists.current.key && !found.some((m) => m.id === c.machine.id) ? null : c))
+  }, [])
   const load = useCallback(async (): Promise<void> => {
     try {
-      setMachines((await api.machines()).machines)
-      setLoadError('')
+      await fetchList()
     } catch (e) {
       setLoadError(e instanceof Error ? e.message : 'Loading failed.')
     }
-  }, [])
+  }, [fetchList])
 
   useEffect(() => {
     void load()
@@ -177,13 +194,7 @@ export function Machines() {
       // Without an answer, the change may still have been made. Not awaited,
       // and quiet, so that the message above stays and the buttons come back.
       if (e instanceof ApiError && e.status === 0) {
-        api.machines().then(
-          (list) => {
-            setMachines(list.machines)
-            setLoadError('')
-          },
-          () => {}
-        )
+        fetchList().catch(() => {})
       }
     }
     running.current = false
@@ -193,30 +204,37 @@ export function Machines() {
   }
 
   const show = async (request: Promise<MachineKey>, replaced: boolean): Promise<void> => {
-    setCreated({ ...(await request), replaced })
+    const made = await request
+    lists.current.key = lists.current.asked
+    setCreated({ ...made, replaced })
   }
 
-  const remove = async (id: number, at: number): Promise<void> => {
-    const done = await run(async () => {
+  const remove = (id: number, at: number): void =>
+    void run(async () => {
+      leaving.current = { id, at }
       await api.deleteMachine(id)
-      setCreated((c) => (c?.machine.id === id ? null : c))
-      // Also if the list cannot be loaded now.
+      // Also if the list cannot be loaded now, and whatever an older request
+      // still says.
+      lists.current.shown = lists.current.asked
       setMachines((old) => old?.filter((m) => m.id !== id) ?? null)
+      setCreated((c) => (c?.machine.id === id ? null : c))
     })
-    if (done) {
-      setDeleted({ at })
-    }
-  }
 
-  // The deleted row has taken the focus with it: the row now in its place gets
-  // it, or else the title.
+  // A deleted row takes the focus with it: the row now in its place gets it, or
+  // else the title. The row may go by the answer to the deletion, or by a list
+  // that was loaded because of it.
   useEffect(() => {
-    if (deleted && document.activeElement === document.body) {
+    const gone = leaving.current
+    if (!gone || !machines || machines.some((m) => m.id === gone.id)) {
+      return
+    }
+    leaving.current = null
+    if (document.activeElement === document.body) {
       const rows = list.current?.querySelectorAll<HTMLElement>(':scope > li')
-      const next = rows?.[Math.min(deleted.at, rows.length - 1)]
+      const next = rows?.[Math.min(gone.at, rows.length - 1)]
       ;(next ?? title.current)?.focus()
     }
-  }, [deleted])
+  }, [machines])
 
   const add = async (e: Event): Promise<void> => {
     e.preventDefault()
@@ -267,7 +285,7 @@ export function Machines() {
                   setCreated((c) => (c?.machine.id === m.id ? null : c))
                 })
               }
-              onDelete={() => void remove(m.id, at)}
+              onDelete={() => remove(m.id, at)}
             />
           ))}
         </ul>
