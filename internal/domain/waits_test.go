@@ -131,6 +131,41 @@ func TestWaitsWithoutATool(t *testing.T) {
 	r.want(StateWaiting)
 	r.pre("Read", "r1")
 	r.want(StateWorking)
+
+	// One of a sub-agent is answered by its own tools, not by the main agent's.
+	r = in(t, StateWorking)
+	r.pre("mcp__x__y", "s1", agent("a1"))
+	r.apply(hookproto.EventNotification, notification("elicitation_dialog"), agent("a1"))
+	r.pre("Read", "r1")
+	r.post("Read", "r1")
+	r.want(StateWaiting)
+	r.post("mcp__x__y", "s1", agent("a1"))
+	r.want(StateWorking)
+}
+
+// An MCP server's dialog is a question of its own, also while another is open.
+func TestDialogBesideAnotherQuestion(t *testing.T) {
+	r := in(t, StateWorking)
+	r.pre("Bash", "s1", agent("a1"))
+	r.ask("Bash", agent("a1"))
+	r.pre("mcp__x__y", "m1")
+	r.apply(hookproto.EventNotification, notification("elicitation_dialog"))
+	r.apply(hookproto.EventNotification, notification("elicitation_dialog"))
+	r.post("Bash", "s1", agent("a1"))
+	r.want(StateWaiting)
+	r.post("mcp__x__y", "m1")
+	r.want(StateWorking)
+
+	// The call was allowed before it opened the dialog, and is still listed.
+	r = in(t, StateWorking)
+	r.pre("mcp__x__y", "s1", agent("a1"))
+	r.ask("mcp__x__y", agent("a1"))
+	r.apply(hookproto.EventNotification, notification("elicitation_dialog"))
+	if len(r.s.Waits) != 1 {
+		t.Errorf("waits: %+v", r.s.Waits)
+	}
+	r.post("mcp__x__y", "s1", agent("a1"))
+	r.want(StateWorking)
 }
 
 // A main turn change answers only the main agent's questions: a background

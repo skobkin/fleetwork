@@ -2,6 +2,7 @@ package domain
 
 import (
 	"slices"
+	"strings"
 	"time"
 
 	"fleetwork/internal/hookproto"
@@ -38,8 +39,7 @@ func asks(e hookproto.Event) bool {
 func (s *Session) addWait(e hookproto.Event) bool {
 	w := Wait{AgentID: e.AgentID, Tool: clip(e.Tool), ToolUseID: e.ToolUseID, At: e.At}
 	if e.Event == hookproto.EventNotification {
-		// It follows the request it is about, which says more.
-		if len(s.Waits) > 0 {
+		if s.toldOf(e) {
 			return false
 		}
 		w.Tool, w.Prompt = "", e.Notification == "permission_prompt"
@@ -67,6 +67,20 @@ func (s *Session) addWait(e hookproto.Event) bool {
 	s.Waits = s.Waits[max(0, len(s.Waits)-MaxWaits):]
 
 	return true
+}
+
+// toldOf reports whether a notification adds nothing to the open questions. It
+// follows the request it is about, which says more. An MCP server's dialog has
+// no request, so it is only known if its agent has one open already, or if the
+// call it may come from is still listed as a question.
+func (s *Session) toldOf(e hookproto.Event) bool {
+	if e.Notification != "elicitation_dialog" && e.Notification != "elicitation_url_dialog" {
+		return len(s.Waits) > 0
+	}
+
+	return slices.ContainsFunc(s.Waits, func(w Wait) bool {
+		return w.Tool == "" && !w.Prompt && w.AgentID == e.AgentID || strings.HasPrefix(w.Tool, "mcp__")
+	})
 }
 
 // answer drops the question whose tool finished or was denied. Without an ID
@@ -156,10 +170,10 @@ func (s *Session) clearWaits(agentID string) {
 	s.Waits = slices.DeleteFunc(s.Waits, func(w Wait) bool { return w.AgentID == agentID })
 }
 
-// answerUnnamed drops the questions that name no tool: any tool event of the
-// main agent shows it went on.
-func (s *Session) answerUnnamed() {
-	s.Waits = slices.DeleteFunc(s.Waits, func(w Wait) bool { return w.Tool == "" })
+// answerUnnamed drops the questions of one agent that name no tool: any tool
+// event of that agent shows it went on. "" is the main agent.
+func (s *Session) answerUnnamed(agentID string) {
+	s.Waits = slices.DeleteFunc(s.Waits, func(w Wait) bool { return w.Tool == "" && w.AgentID == agentID })
 }
 
 // resolve makes the session wait exactly while there are open questions.

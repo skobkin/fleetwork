@@ -406,12 +406,10 @@ func (t *transition) newTurn(clientAt time.Time) {
 	s.State = StateWorking
 }
 
-// noteWork records that the main agent is using tools: it got its answer to any
-// unnamed question, and may be working past a finished plan.
+// noteWork records that an agent is using tools: it got its answer to any
+// unnamed question, and the main agent may be working past a finished plan.
 func (t *transition) noteWork(e hookproto.Event) {
-	if e.AgentID == "" {
-		t.s.answerUnnamed()
-	}
+	t.s.answerUnnamed(e.AgentID)
 	if p := t.s.Plan; e.AgentID == "" && p != nil && p.Finished() && !isPlanTool(e.Tool) {
 		p.WorkedAfter = true
 	}
