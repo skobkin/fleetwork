@@ -690,3 +690,54 @@ func TestTimeoutsNeverFinish(t *testing.T) {
 		t.Error("background task")
 	}
 }
+
+// As recorded: a foreground agent of a background agent is not listed by a stop,
+// though it is working.
+func TestStopKeepsNestedForegroundAgents(t *testing.T) {
+	r := in(t, StateWorking)
+	done(t, r)
+	r.apply(hookproto.EventSubagentStart, agent("parent"))
+	r.apply(hookproto.EventPostToolUse, tool("Agent"), spawned("parent", true), use("c1"))
+	r.pre("Agent", "c2", agent("parent"))
+	r.apply(hookproto.EventSubagentStart, agent("child"))
+	r.pre("Bash", "b1", agent("child"))
+	r.apply(hookproto.EventStop, listed(1, "parent"))
+	r.wantRunning("parent", "child")
+	r.wantTools("c2", "b1")
+	if r.s.Subagents[1].Listed {
+		t.Error("the child is not listed")
+	}
+	r.apply(hookproto.EventPostToolUse, agent("child"), tool("Bash"), use("b1"))
+	r.apply(hookproto.EventSubagentStop, agent("child"))
+	r.apply(hookproto.EventPostToolUse, agent("parent"), spawned("child", false), use("c2"))
+	r.apply(hookproto.EventSubagentStop, agent("parent"))
+	r.wantRunning()
+	r.apply(hookproto.EventUserPromptSubmit, report())
+	r.apply(hookproto.EventStop, listed(0))
+	r.want(StateIdle)
+
+	// Two levels deep, with an open question, beside a lost agent.
+	r = in(t, StateWorking)
+	r.apply(hookproto.EventSubagentStart, agent("ghost"))
+	r.apply(hookproto.EventSubagentStart, agent("parent"))
+	r.wait(time.Minute)
+	r.pre("Agent", "c1", agent("parent"))
+	r.apply(hookproto.EventSubagentStart, agent("child"))
+	r.pre("Task", "c2", agent("child"))
+	r.apply(hookproto.EventSubagentStart, agent("grandchild"))
+	r.ask("Bash", agent("grandchild"))
+	r.apply(hookproto.EventStop, listed(1, "parent"))
+	r.wantRunning("parent", "child", "grandchild")
+	r.want(StateWaiting)
+	// The parent's call returns: the child is over by it.
+	r.apply(hookproto.EventPostToolUse, agent("parent"), spawned("child", false), use("c1"))
+	r.wantRunning("parent", "grandchild")
+
+	// Nothing keeps the child of an agent that is over.
+	r = in(t, StateWorking)
+	r.apply(hookproto.EventSubagentStart, agent("parent"))
+	r.pre("Agent", "c1", agent("parent"))
+	r.apply(hookproto.EventSubagentStart, agent("child"))
+	r.apply(hookproto.EventStop, listed(0))
+	r.wantRunning()
+}

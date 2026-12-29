@@ -4,6 +4,7 @@
 package domain
 
 import (
+	"maps"
 	"path"
 	"slices"
 	"strconv"
@@ -548,15 +549,16 @@ func (t *transition) stop(e hookproto.Event) string {
 
 // takeList brings the sub-agents in line with the background agents a stop
 // lists, and returns how many it lists. Those it leaves out are over, unless
-// heard from after it was sent.
+// heard from after it was sent or waited for by one that keeps running.
 func (t *transition) takeList(e hookproto.Event) int {
 	s := t.s
 	listed := map[string]bool{}
 	for _, id := range e.BackgroundAgents {
 		listed[id] = true
 	}
+	keep := s.keptByList(listed, e.At)
 	for _, a := range s.Subagents {
-		if a.EndedAt == nil && !listed[a.ID] && !a.LastClientAt.After(e.At) {
+		if a.EndedAt == nil && !keep[a.ID] {
 			t.endSubagent(a.ID, e.At)
 		}
 	}
@@ -575,6 +577,36 @@ func (t *transition) takeList(e hookproto.Event) int {
 
 	return len(listed)
 }
+
+// keptByList names the sub-agents a stop's list does not end: the listed ones,
+// those heard from after it was sent, and the foreground agents of these, which
+// Claude Code does not list: each started during a running call of its parent
+// to spawn one.
+func (s *Session) keptByList(listed map[string]bool, sentAt time.Time) map[string]bool {
+	keep := maps.Clone(listed)
+	for _, a := range s.Subagents {
+		if a.LastClientAt.After(sentAt) {
+			keep[a.ID] = true
+		}
+	}
+	// A kept agent keeps its own in turn, however deep.
+	for more := true; more; {
+		more = false
+		for _, a := range s.Subagents {
+			if a.EndedAt == nil && !keep[a.ID] && slices.ContainsFunc(s.Tools, func(tool ToolInFlight) bool {
+				return tool.AgentID != a.ID && keep[tool.AgentID] && spawns(tool.Name) &&
+					!a.StartedAt.Before(tool.StartedAt.Add(-asyncStartSlack))
+			}) {
+				keep[a.ID], more = true, true
+			}
+		}
+	}
+
+	return keep
+}
+
+// spawns reports whether a tool starts a sub-agent.
+func spawns(tool string) bool { return tool == "Agent" || tool == "Task" }
 
 // settle makes a session idle once its turn is over and nothing runs any more.
 func (t *transition) settle() {
@@ -798,8 +830,8 @@ func (t *transition) endSubagents(clientAt time.Time) {
 func (t *transition) endForeground(clientAt time.Time) {
 	var since time.Time
 	for _, tool := range t.s.Tools {
-		spawns := tool.AgentID == "" && (tool.Name == "Agent" || tool.Name == "Task")
-		if spawns && (since.IsZero() || tool.StartedAt.Before(since)) {
+		spawning := tool.AgentID == "" && spawns(tool.Name)
+		if spawning && (since.IsZero() || tool.StartedAt.Before(since)) {
 			since = tool.StartedAt
 		}
 	}
