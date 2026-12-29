@@ -803,7 +803,6 @@ h3 a:hover {
 }
 
 .strip .badge,
-.strip .status-icon,
 .strip .changed {
   position: relative;
 }

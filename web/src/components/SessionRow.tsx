@@ -2,7 +2,7 @@ import type { Summary } from '../api/types'
 import { harnessNames } from '../lib/group'
 import { currentItems } from '../lib/plan'
 import { describeStatus } from '../lib/status'
-import { ago, duration, since, stamp } from '../lib/time'
+import { ago, runningFor, stamp } from '../lib/time'
 import { workType } from '../lib/work'
 import { Badges } from './Badges'
 import { Goal } from './Goal'
@@ -44,7 +44,7 @@ export function SessionRow({ session: s, now }: { session: Summary; now: number 
                 <StatusIcon status={item.status} />
                 <span>
                   <bdi>{item.text}</bdi>
-                  {item.started_at && ` · ${duration(since(item.started_at, now))}`}
+                  {item.started_at && ` · ${runningFor(item.started_at, s.ended_at, now)}`}
                 </span>
               </li>
             ))}
@@ -67,7 +67,7 @@ export function SessionRow({ session: s, now }: { session: Summary; now: number 
         )}
       </div>
       <p class="meta">
-        <span class="where">
+        <span>
           <bdi>{s.machine.name}</bdi>
         </span>
         <span>{harnessNames[s.harness]}</span>

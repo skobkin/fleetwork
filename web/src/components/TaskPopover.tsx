@@ -2,7 +2,7 @@ import { useId, useLayoutEffect, useRef } from 'preact/hooks'
 import { create } from 'zustand'
 
 import type { Summary } from '../api/types'
-import { duration, since } from '../lib/time'
+import { runningFor } from '../lib/time'
 import { hasPlan } from '../lib/plan'
 import { Meter, progressText } from './Meter'
 import { StatusIcon } from './StatusIcon'
@@ -17,12 +17,27 @@ interface Open {
   as: 'popup' | 'sheet'
   /** Stays when the pointer or the focus leaves. */
   pinned: boolean
+  /** What opened it: only a hovered one follows the pointer. */
+  by: 'hover' | 'focus' | 'press'
 }
 
 // One for all buttons, so that only one list is open at a time.
 const useOpen = create<{ open: Open | null }>()(() => ({ open: null }))
 
-export const closeTasks = (): void => useOpen.setState({ open: null })
+// Outside the components: both must outlive a card that is drawn anew.
+let closing: ReturnType<typeof setTimeout> | undefined
+/** How far the open list is scrolled. */
+let scrolled = 0
+
+function stay(): void {
+  clearTimeout(closing)
+  closing = undefined
+}
+
+export function closeTasks(): void {
+  stay()
+  useOpen.setState({ open: null })
+}
 
 function closeOwn(id: number): void {
   if (useOpen.getState().open?.id === id) {
@@ -36,6 +51,23 @@ const mounted = new Map<number, number>()
 
 function count(id: number, change: number): void {
   mounted.set(id, (mounted.get(id) ?? 0) + change)
+}
+
+/** A sheet that goes with its button takes the focus along: put it back on the page. */
+function refocus(id: number): void {
+  const link = document.querySelector<HTMLElement>(`.strip h3 a[href="/sessions/${id}"]`)
+  const heading = document.querySelector<HTMLElement>('main h1')
+  if (!link && heading) {
+    heading.tabIndex = -1
+  }
+  ;(link ?? heading)?.focus()
+}
+
+function closeSoon(id: number): void {
+  closing ??= setTimeout(() => {
+    closing = undefined
+    closeOwn(id)
+  }, closeAfter)
 }
 
 function TaskList({ session: s, now }: { session: Summary; now: number }) {
@@ -56,7 +88,7 @@ function TaskList({ session: s, now }: { session: Summary; now: number }) {
               <bdi>{item.text}</bdi>
             )}
             {item.status === 'in_progress' && item.started_at && (
-              <span class="item-time">{duration(since(item.started_at, now))}</span>
+              <span class="item-time">{runningFor(item.started_at, s.ended_at, now)}</span>
             )}
           </li>
         ))}
@@ -114,10 +146,18 @@ function Progress({ session: s, now }: { session: Summary; now: number }) {
   // What the last press was made with: not every browser says so on a click.
   const pointer = useRef('')
   const returning = useRef(false)
+  // Closed on purpose while focused: stays so until the button loses the focus.
+  const dismissed = useRef(false)
+  const scroller = useRef<HTMLDivElement>(null)
   const as = open?.as
+  const hovered = open !== null && !open.pinned && open.by === 'hover'
 
   const show = (change: Omit<Open, 'id'>): void => {
     clearTimeout(timer.current)
+    stay()
+    if (useOpen.getState().open?.id !== id || as !== change.as) {
+      scrolled = 0
+    }
     useOpen.setState({ open: { id, ...change } })
   }
   const hide = (): void => {
@@ -130,6 +170,7 @@ function Progress({ session: s, now }: { session: Summary; now: number }) {
     returning.current = true
     button.current?.focus()
     returning.current = false
+    dismissed.current = true
   }
 
   useLayoutEffect(() => {
@@ -139,8 +180,12 @@ function Progress({ session: s, now }: { session: Summary; now: number }) {
       clearTimeout(timer.current)
       count(id, -1)
       queueMicrotask(() => {
-        if (!mounted.get(id)) {
-          closeOwn(id)
+        const last = useOpen.getState().open
+        if (!mounted.get(id) && last?.id === id) {
+          closeTasks()
+          if (last.as === 'sheet') {
+            refocus(id)
+          }
         }
       })
     }
@@ -152,6 +197,12 @@ function Progress({ session: s, now }: { session: Summary; now: number }) {
       place(wrapper.current!, button.current!, popup.current!)
     }
   })
+
+  useLayoutEffect(() => {
+    if (as) {
+      scroller.current!.scrollTop = scrolled
+    }
+  }, [as])
 
   // At once, not after the next frame: a key may follow the opening closely.
   useLayoutEffect(() => {
@@ -165,8 +216,7 @@ function Progress({ session: s, now }: { session: Summary; now: number }) {
     }
     const key = (e: KeyboardEvent): void => {
       if (e.key === 'Escape') {
-        const focused = document.activeElement
-        if (as === 'sheet' || wrapper.current?.contains(focused) || focused === document.body) {
+        if (as === 'sheet' || wrapper.current?.contains(document.activeElement)) {
           giveBack()
         } else {
           closeOwn(id)
@@ -182,12 +232,28 @@ function Progress({ session: s, now }: { session: Summary; now: number }) {
         place(wrapper.current!, button.current!, popup.current!)
       }
     }
+    // A card that moves takes its button from under the pointer without a word,
+    // so a hovered popup watches where the pointer is.
+    const pointed = (e: PointerEvent): void => {
+      if (e.pointerType !== 'mouse') {
+        return
+      }
+      if (wrapper.current?.contains(e.target as Node)) {
+        stay()
+      } else {
+        closeSoon(id)
+      }
+    }
+    if (hovered) {
+      document.addEventListener('pointermove', pointed)
+    }
     document.addEventListener('pointerdown', elsewhere)
     document.addEventListener('keydown', key)
     addEventListener('resize', moved)
     addEventListener('scroll', moved, true)
 
     return () => {
+      document.removeEventListener('pointermove', pointed)
       document.removeEventListener('pointerdown', elsewhere)
       document.removeEventListener('keydown', key)
       removeEventListener('resize', moved)
@@ -213,8 +279,9 @@ function Progress({ session: s, now }: { session: Summary; now: number }) {
     const type = (e as PointerEvent).pointerType || (e.detail ? pointer.current : '')
     if (open?.pinned) {
       hide()
+      dismissed.current = document.activeElement === button.current
     } else {
-      show({ as: type === 'touch' || type === 'pen' ? 'sheet' : 'popup', pinned: true })
+      show({ as: type === 'touch' || type === 'pen' ? 'sheet' : 'popup', pinned: true, by: 'press' })
     }
   }
   const enter = (e: PointerEvent): void => {
@@ -222,9 +289,12 @@ function Progress({ session: s, now }: { session: Summary; now: number }) {
       return
     }
     clearTimeout(timer.current)
+    if (open) {
+      stay()
+    }
     // Passing over another bar must not replace a pinned list.
     if (!open && !useOpen.getState().open?.pinned) {
-      timer.current = setTimeout(() => show({ as: 'popup', pinned: false }), openAfter)
+      timer.current = setTimeout(() => show({ as: 'popup', pinned: false, by: 'hover' }), openAfter)
     }
   }
   const leave = (e: PointerEvent): void => {
@@ -232,15 +302,19 @@ function Progress({ session: s, now }: { session: Summary; now: number }) {
       return
     }
     clearTimeout(timer.current)
-    const keyboard = document.activeElement === button.current && focusVisible(button.current!)
-    if (open && !open.pinned && !keyboard) {
-      timer.current = setTimeout(() => closeOwn(id), closeAfter)
+    // Also when the pointer leaves the window, which no move tells.
+    if (hovered) {
+      closeSoon(id)
     }
   }
   const blur = (e: FocusEvent): void => {
     if (open && !open.pinned && !wrapper.current?.contains(e.relatedTarget as Node | null)) {
       hide()
     }
+  }
+
+  const keepPlace = (e: Event): void => {
+    scrolled = (e.currentTarget as HTMLElement).scrollTop
   }
 
   const list = <TaskList session={s} now={now} />
@@ -257,11 +331,20 @@ function Progress({ session: s, now }: { session: Summary; now: number }) {
         onClick={click}
         onPointerDown={(e) => (pointer.current = e.pointerType)}
         onFocus={(e) => {
-          if (!returning.current && !open && focusVisible(e.currentTarget)) {
-            show({ as: 'popup', pinned: false })
+          if (!returning.current && !dismissed.current && !open?.pinned && focusVisible(e.currentTarget)) {
+            show({ as: 'popup', pinned: false, by: 'focus' })
           }
         }}
-        onBlur={blur}
+        onBlur={(e) => {
+          const self = e.currentTarget
+          // A window that loses the focus leaves it on the button.
+          queueMicrotask(() => {
+            if (document.activeElement !== self) {
+              dismissed.current = false
+            }
+          })
+          blur(e)
+        }}
       >
         <Meter counts={s.counts} />
       </button>
@@ -269,7 +352,7 @@ function Progress({ session: s, now }: { session: Summary; now: number }) {
         <div class="tasks-popup" id={panel} ref={popup} role="dialog" aria-label="Tasks">
           {/* Focusable so that a long list can be scrolled by keyboard. */}
           {/* eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex */}
-          <div class="tasks-scroll" tabIndex={0} onBlur={blur}>
+          <div class="tasks-scroll" ref={scroller} tabIndex={0} onBlur={blur} onScroll={keepPlace}>
             {list}
           </div>
         </div>
@@ -286,7 +369,9 @@ function Progress({ session: s, now }: { session: Summary; now: number }) {
                 Close
               </button>
             </div>
-            <div class="tasks-scroll">{list}</div>
+            <div class="tasks-scroll" ref={scroller} onScroll={keepPlace}>
+              {list}
+            </div>
           </div>
         </>
       )}

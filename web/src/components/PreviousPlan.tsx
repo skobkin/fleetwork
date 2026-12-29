@@ -1,4 +1,5 @@
 import type { Summary } from '../api/types'
+import { progressWords } from '../lib/plan'
 
 /** The finished plan of the task before this one, if that is what is stored. */
 export function PreviousPlan({ session: s }: { session: Summary }) {
@@ -8,7 +9,7 @@ export function PreviousPlan({ session: s }: { session: Summary }) {
 
   return (
     <p class="note">
-      Previous: <bdi>{s.goal}</bdi>, {s.counts.total === 0 ? 'cancelled' : `${s.counts.done} of ${s.counts.total} done`}
+      Previous: <bdi>{s.goal}</bdi>, {progressWords(s.counts.done, s.counts.total)}
     </p>
   )
 }

@@ -22,6 +22,11 @@ export function since(iso: string, now: number): number {
   return now - Date.parse(iso)
 }
 
+/** How long an item has been in progress; nothing runs on after its session has ended. */
+export function runningFor(startedAt: string, endedAt: string | null, now: number): string {
+  return duration(since(startedAt, endedAt === null ? now : Date.parse(endedAt)))
+}
+
 export function ago(iso: string, now: number): string {
   const ms = since(iso, now)
 

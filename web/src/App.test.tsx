@@ -325,6 +325,61 @@ describe('overview', () => {
   })
 })
 
+describe('focus and ends on the overview', () => {
+  const sheet = async (): Promise<void> => {
+    const bar = screen.getByRole('button', { name: /Show tasks/ })
+    fireEvent.pointerDown(bar, { pointerType: 'touch' })
+    fireEvent.click(bar, { detail: 1 })
+    expect(screen.getByRole('dialog')).toBeTruthy()
+  }
+  const update = async (s: Summary): Promise<void> => {
+    await act(() => FakeSocket.last.send({ type: 'session', server_time: at(), session: s }))
+  }
+
+  it.each([
+    ['the session ends', { state: 'ended' as const, ended_at: at() }, () => screen.getByRole('heading', { level: 1 })],
+    ['its plan is over', { plan_over: true }, () => screen.getByRole('link', { name: 'fleet' })],
+    ['its plan is over and it starts waiting', { plan_over: true, pinned: true, state: 'waiting' as const }, () => screen.getByRole('link', { name: 'fleet' })]
+  ])('keeps the focus on the page when a sheet closes because %s', async (_, change, target) => {
+    await open('/', [recent({ project: 'fleet' })])
+    await sheet()
+    await update(recent({ project: 'fleet', ...change }))
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    await waitFor(() => expect(document.activeElement).toBe(target()))
+  })
+
+  it.each([
+    ['its counter', () => screen.getByRole('button', { name: /Quiet/ })],
+    ['"Clear filters"', () => screen.getByRole('button', { name: 'Clear filters' })]
+  ])('moves the focus to the filter button when %s clears a state that nothing is in', async (_, control) => {
+    usePrefs.getState().set({ state: 'quiet' })
+    await open('/', [recent()])
+    control().focus()
+    fireEvent.click(control())
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Filters' }))
+  })
+
+  it('leaves the focus on a counter that stays', async () => {
+    await open('/', [recent()])
+    const working = screen.getByRole('button', { name: /Working/ })
+    working.focus()
+    fireEvent.click(working)
+    fireEvent.click(working)
+    expect(document.activeElement).toBe(working)
+  })
+
+  it('counts the running items of an ended session up to its end', async () => {
+    const list = [{ ...items('Step')[0]!, started_at: '2026-12-20T11:00:00Z' }]
+    replies['GET /api/v1/sessions?scope=history'] = () => [
+      200,
+      { sessions: [recent({ state: 'ended', ended_at: '2026-12-20T11:10:00Z', items: list })], next_before: null }
+    ]
+    await open('/history')
+    await screen.findByText('Step')
+    expect(document.querySelector('.current li')!.textContent).toBe('In progressStep · 10 min')
+  })
+})
+
 describe('details', () => {
   const reply = { ...detail, goal: hostile, plans: [{ ...detail.plans[0]!, goal: hostile }, detail.plans[1]!] }
 
@@ -339,7 +394,6 @@ describe('details', () => {
     expect([...document.querySelectorAll('.facts dt')].map((dt) => dt.textContent)).toEqual([
       'Machine',
       'Agent',
-      'Branch',
       'Directory',
       'Started',
       'Tool calls'
@@ -347,15 +401,18 @@ describe('details', () => {
     expect(screen.getByText("cd '/home/dev/src/example' && claude --resume 270ef77e-4bec-4472-b01a-6d1e0cc02fa9")).toBeTruthy()
 
     const plans = screen.getByRole('region', { name: 'Plans' })
-    expect(within(plans).getByRole('heading', { level: 3 }).textContent).toBe(hostile)
-    expect(plans.textContent).toContain('1 of 3 done')
+    // The goal and the progress are in the header, and not said again.
+    expect(within(plans).getByRole('heading', { level: 3 }).textContent).toBe('Current plan')
+    expect(plans.textContent).not.toContain(hostile)
+    expect(plans.textContent).not.toContain('1 of 3 done')
+    expect(document.querySelector('.details > .progress')!.textContent).toContain('1 of 3 done')
     const current = within(plans).getAllByRole('listitem')
     expect(current[1]!.dataset.status).toBe('in_progress')
     expect(current[1]!.textContent).toMatch(/^In progressStep 2.* so far$/)
 
     const earlier = plans.querySelector('details.earlier')!
     expect(earlier.querySelector('summary')!.textContent).toContain('Look around')
-    expect(earlier.querySelector('summary')!.textContent).toMatch(/0 of 0 done.*ago/)
+    expect(earlier.querySelector('summary')!.textContent).toMatch(/cancelled.*ago/)
     expect(screen.getByText('Read the code').closest('s')).not.toBeNull()
     expect(screen.getByText('not needed')).toBeTruthy()
   })
@@ -398,11 +455,32 @@ describe('details', () => {
     expect(screen.queryByText('No plan')).toBeNull()
   })
 
-  it('says that there is no plan yet', async () => {
-    replies['GET /api/v1/sessions/7'] = () => [200, { ...detail, goal: null, items: [], plans: [] }]
+  it.each([
+    ['', 'No plan yet', false],
+    ['ship', '/ship', true]
+  ])('says once that there is no plan (command "%s")', async (command, line, section) => {
+    replies['GET /api/v1/sessions/7'] = () => [200, { ...detail, goal: null, command, branch: '', items: [], plans: [] }]
+    await open('/sessions/7')
+    await screen.findByText(line)
+    expect(screen.getAllByText('No plan yet')).toHaveLength(1)
+    expect(screen.queryByRole('region', { name: 'Plans' }) !== null).toBe(section)
+    expect(document.querySelector('.branch')).toBeNull()
+  })
+
+  it('says once that there is no plan yet between plans', async () => {
+    replies['GET /api/v1/sessions/7'] = () => [200, { ...detail, plan_over: true, command: '' }]
     await open('/sessions/7')
     const plans = await screen.findByRole('region', { name: 'Plans' })
-    expect(within(plans).getByText('No plan yet')).toBeTruthy()
+    expect(screen.getAllByText('No plan yet')).toHaveLength(1)
+    expect(plans.querySelectorAll('details.earlier')).toHaveLength(2)
+  })
+
+  it('counts the running items of an ended session up to its end', async () => {
+    replies['GET /api/v1/sessions/7'] = () => [200, { ...detail, state: 'ended', ended_at: '2026-12-29T11:40:00Z' }]
+    await open('/sessions/7')
+    await screen.findAllByText('Step 2')
+    const row = document.querySelector('.items [data-status="in_progress"] .item-time')!
+    expect(row.textContent).toBe('10 min')
   })
 
   it('gives no command for an unusable session ID', async () => {

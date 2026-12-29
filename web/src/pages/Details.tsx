@@ -10,10 +10,10 @@ import { Meter } from '../components/Meter'
 import { StateTag } from '../components/StateTag'
 import { StatusIcon } from '../components/StatusIcon'
 import { harnessNames } from '../lib/group'
-import { hasPlan } from '../lib/plan'
+import { hasPlan, progressWords } from '../lib/plan'
 import { resumeCommand } from '../lib/shell'
 import { describeStatus } from '../lib/status'
-import { ago, duration, since, stamp } from '../lib/time'
+import { ago, duration, runningFor, stamp } from '../lib/time'
 import { describeEvent } from '../lib/timeline'
 import { useNow } from '../lib/useNow'
 import { useFleet } from '../stores/fleet'
@@ -108,7 +108,7 @@ function useDetail(id: number): Loaded & { retry: () => void } {
   return { ...result, retry: () => loader.current.now() }
 }
 
-function itemTime(item: Item, now: number): string {
+function itemTime(item: Item, endedAt: string | null, now: number): string {
   if (item.started_at && item.finished_at) {
     return `took ${duration(Date.parse(item.finished_at) - Date.parse(item.started_at))}`
   }
@@ -116,13 +116,15 @@ function itemTime(item: Item, now: number): string {
     return ago(item.finished_at, now)
   }
   if (item.status === 'in_progress' && item.started_at) {
-    return `${duration(since(item.started_at, now))} so far`
+    const time = runningFor(item.started_at, endedAt, now)
+
+    return endedAt === null ? `${time} so far` : time
   }
 
   return item.status === 'pending' ? '' : `changed ${ago(item.changed_at, now)}`
 }
 
-function Items({ plan, now }: { plan: Plan; now: number }) {
+function Items({ plan, endedAt, now }: { plan: Plan; endedAt: string | null; now: number }) {
   return (
     <ol class="items">
       {plan.items.map((item) => (
@@ -143,7 +145,7 @@ function Items({ plan, now }: { plan: Plan; now: number }) {
             )}
           </div>
           <span class="item-time" title={stamp(item.changed_at)}>
-            {itemTime(item, now)}
+            {itemTime(item, endedAt, now)}
           </span>
         </li>
       ))}
@@ -154,7 +156,7 @@ function Items({ plan, now }: { plan: Plan; now: number }) {
 const planProgress = (plan: Plan): string => {
   const done = plan.items.filter((i) => i.status === 'done').length
 
-  return `${done} of ${plan.items.filter((i) => i.status !== 'cancelled').length} done`
+  return progressWords(done, plan.items.filter((i) => i.status !== 'cancelled').length)
 }
 
 /** When a plan ended: when it was replaced, or when its last item finished. */
@@ -175,27 +177,31 @@ function Revision({ plan }: { plan: Plan }) {
   )
 }
 
-/** The current plan, open, and the earlier ones, each of which unfolds. */
-function Plans({ plans, over, now }: { plans: Plan[]; over: boolean; now: number }) {
+/**
+ * The current plan, open, and the earlier ones, each of which unfolds. The
+ * page's header has the goal and progress of the current one.
+ */
+function Plans({ session: s, plans, now }: { session: Summary; plans: Plan[]; now: number }) {
   // A finished plan of an earlier task is not the current one.
-  const current = over ? undefined : plans.find((p) => p.status === 'current')
+  const current = s.plan_over ? undefined : plans.find((p) => p.status === 'current')
   const earlier = plans.filter((p) => p !== current)
+  // Under a command the header doesn't say that there is no plan.
+  const none = !current && !hasPlan(s) && s.command !== ''
+  if (!current && !none && earlier.length === 0) {
+    return null
+  }
 
   return (
     <section aria-labelledby="plans-title">
       <h2 id="plans-title">Plans</h2>
-      {current ? (
+      {current && (
         <div class="current-plan">
-          <h3>
-            <bdi>{current.goal}</bdi>
-          </h3>
-          <p class="note">{planProgress(current)}</p>
+          <h3>Current plan</h3>
           <Revision plan={current} />
-          <Items plan={current} now={now} />
+          <Items plan={current} endedAt={s.ended_at} now={now} />
         </div>
-      ) : (
-        <p class="no-plan">No plan yet</p>
       )}
+      {none && <p class="no-plan">No plan yet</p>}
       {earlier.map((plan) => {
         const ended = endedAt(plan)
 
@@ -213,7 +219,7 @@ function Plans({ plans, over, now }: { plans: Plan[]; over: boolean; now: number
               </span>
             </summary>
             <Revision plan={plan} />
-            <Items plan={plan} now={now} />
+            <Items plan={plan} endedAt={s.ended_at} now={now} />
           </details>
         )
       })}
@@ -325,14 +331,6 @@ export function Details({ id }: { id: number }) {
             </>
           )}
         </dd>
-        {s.branch && (
-          <>
-            <dt>Branch</dt>
-            <dd>
-              <bdi>{s.branch}</bdi>
-            </dd>
-          </>
-        )}
         <dt>Directory</dt>
         <dd class="path">
           <bdi>{s.cwd}</bdi>
@@ -349,7 +347,7 @@ export function Details({ id }: { id: number }) {
         <CopyBlock label="Resume this session" text={command} />
       )}
 
-      <Plans plans={detail.plans} over={s.plan_over} now={now} />
+      <Plans session={s} plans={detail.plans} now={now} />
 
       {detail.subagents.length > 0 && (
         <>

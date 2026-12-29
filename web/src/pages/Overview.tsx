@@ -1,4 +1,5 @@
-import { useState } from 'preact/hooks'
+import type { Ref } from 'preact'
+import { useRef, useState } from 'preact/hooks'
 
 import type { Summary } from '../api/types'
 import { Link } from '../components/Link'
@@ -17,7 +18,7 @@ const tallied: Kind[] = ['waiting', 'working', 'nosignal', 'finished', 'idle', '
 const tallyLabel = (kind: Kind): string => (kind === 'waiting' ? 'Waiting' : kindLabels[kind])
 
 /** How many sessions are in each state. Each number also filters by its state. */
-function Tally({ sessions }: { sessions: Summary[] }) {
+function Tally({ sessions, onEmptied }: { sessions: Summary[]; onEmptied: () => void }) {
   const { state, set } = usePrefs()
 
   return (
@@ -33,7 +34,13 @@ function Tally({ sessions }: { sessions: Summary[] }) {
             data-empty={count === 0}
             aria-pressed={state === kind}
             title={tallyLabel(kind)}
-            onClick={() => set({ state: state === kind ? '' : kind })}
+            onClick={() => {
+              // A phone hides a counter at zero once it no longer filters.
+              if (state === kind && count === 0) {
+                onEmptied()
+              }
+              set({ state: state === kind ? '' : kind })
+            }}
           >
             <b>{count}</b>
             <span>
@@ -90,11 +97,13 @@ const behindButton = (f: typeof noFilter): number =>
 const controlsID = 'filter-controls'
 
 /** Shows and hides the controls on a phone; wide screens always show them. */
-function FilterButton({ active, open, onClick }: { active: number; open: boolean; onClick: () => void }) {
+function FilterButton(props: { button: Ref<HTMLButtonElement>; active: number; open: boolean; onClick: () => void }) {
+  const { active, open, onClick } = props
   const name = active > 0 ? `Filters, ${active} active` : 'Filters'
 
   return (
     <button
+      ref={props.button}
       type="button"
       class="filter-button"
       aria-label={name}
@@ -191,6 +200,9 @@ export function Overview() {
   const prefs = usePrefs()
   const now = useNow()
   const [controls, setControls] = useState(false)
+  // Takes the focus from what disappears; wide screens have no such button, so nothing moves there.
+  const filterButton = useRef<HTMLButtonElement>(null)
+  const focusFilters = (): void => filterButton.current?.focus()
 
   if (!loaded) {
     return <p class="empty">Waiting for the server.</p>
@@ -203,8 +215,8 @@ export function Overview() {
     <>
       <h1 class="visually-hidden">Overview</h1>
       <div class="bar">
-        <Tally sessions={all} />
-        <FilterButton active={behindButton(prefs)} open={controls} onClick={() => setControls(!controls)} />
+        <Tally sessions={all} onEmptied={focusFilters} />
+        <FilterButton button={filterButton} active={behindButton(prefs)} open={controls} onClick={() => setControls(!controls)} />
       </div>
       <Controls sessions={all} open={controls} />
       {all.length === 0 && (
@@ -215,7 +227,14 @@ export function Overview() {
       {filtering(prefs) && all.length > 0 && (
         <p class="filtered">
           {prefs.state === '' ? 'Showing' : `${kindLabels[prefs.state]}: showing`} {shown.length} of {all.length}.{' '}
-          <button type="button" class="link" onClick={() => prefs.set({ ...noFilter, itemText: prefs.itemText })}>
+          <button
+            type="button"
+            class="link"
+            onClick={() => {
+              focusFilters()
+              prefs.set({ ...noFilter, itemText: prefs.itemText })
+            }}
+          >
             Clear filters
           </button>
         </p>

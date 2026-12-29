@@ -107,7 +107,7 @@ describe('TaskPopover', () => {
     expect(popup()).not.toBeNull()
     // Enter and Space click a button, with no pointer and no click count.
     fireEvent.click(button())
-    fireEvent.blur(button())
+    void act(() => void button().dispatchEvent(new FocusEvent('focusout', { bubbles: true })))
     expect(popup()).not.toBeNull()
     fireEvent.keyDown(document.body, { key: 'Escape' })
     expect(popup()).toBeNull()
@@ -189,6 +189,120 @@ describe('TaskPopover', () => {
     await wait(0)
     view.rerender(<TaskPopover session={one()} now={now} />)
     expect(popup()).toBeNull()
+  })
+
+  /** The session's card drawn anew in another place, as when it starts waiting. */
+  const movable = (s: Summary = one()) => {
+    const view = render(
+      <div>
+        <TaskPopover key="a" session={s} now={now} />
+      </div>
+    )
+
+    return () =>
+      view.rerender(
+        <section>
+          <TaskPopover key="b" session={s} now={now} />
+        </section>
+      )
+  }
+  const move = (el: Element, pointerType = 'mouse') => fireEvent.pointerMove(el, { pointerType })
+
+  it('closes a hovered popup when the pointer moves away, even after its card moved', async () => {
+    const remount = movable()
+    enter(wrapper())
+    await wait(200)
+    remount()
+    await wait(0)
+    expect(popup()).not.toBeNull()
+    // No leave is told for an element that is gone.
+    move(document.body)
+    await wait(200)
+    move(popup()!)
+    await wait(500)
+    expect(popup()).not.toBeNull()
+    move(document.body)
+    await wait(200)
+    // Further moves must not put the closing off.
+    move(document.body)
+    await wait(150)
+    expect(popup()).toBeNull()
+  })
+
+  it('leaves a pinned popup and one opened by focus to the pointer', async () => {
+    show()
+    keyboardFocus(button())
+    move(document.body)
+    leave(wrapper())
+    await wait(500)
+    expect(popup()).not.toBeNull()
+    click(button())
+    move(document.body)
+    await wait(500)
+    expect(popup()).not.toBeNull()
+  })
+
+  it('closes a hovered popup on leaving after an earlier one was dismissed with Esc', async () => {
+    show()
+    enter(wrapper())
+    await wait(200)
+    // Whoever holds the focus keeps it.
+    void act(() => button().focus())
+    fireEvent.keyDown(document.body, { key: 'Escape' })
+    expect(popup()).toBeNull()
+    leave(wrapper())
+    keyboardFocus(button())
+    enter(wrapper())
+    await wait(200)
+    leave(wrapper())
+    await wait(350)
+    expect(popup()).toBeNull()
+  })
+
+  it('does not move the focus on Esc for a popup that never had it', async () => {
+    show()
+    enter(wrapper())
+    await wait(200)
+    fireEvent.keyDown(document.body, { key: 'Escape' })
+    expect(popup()).toBeNull()
+    expect(document.activeElement).toBe(document.body)
+  })
+
+  it('stays dismissed until the button loses the focus, not the window', async () => {
+    show()
+    keyboardFocus(button())
+    fireEvent.keyDown(button(), { key: 'Escape' })
+    // Another tab and back: the button stays the focused element.
+    void act(() => void button().dispatchEvent(new FocusEvent('focusout', { bubbles: true })))
+    await wait(0)
+    void act(() => void button().dispatchEvent(new FocusEvent('focusin', { bubbles: true })))
+    expect(popup()).toBeNull()
+    void act(() => button().blur())
+    await wait(0)
+    void act(() => button().focus())
+    expect(popup()).not.toBeNull()
+  })
+
+  it('keeps the place in the list when the card is drawn anew', async () => {
+    const remount = movable()
+    click(button(), 'touch')
+    const scroller = (): HTMLElement => popup()!.querySelector('.tasks-scroll')!
+    scroller().scrollTop = 120
+    fireEvent.scroll(scroller())
+    remount()
+    await wait(0)
+    expect(scroller().scrollTop).toBe(120)
+    // A list opened anew starts at the top.
+    fireEvent.click(screen.getByRole('button', { name: 'Close' }))
+    click(button(), 'touch')
+    expect(scroller().scrollTop).toBe(0)
+  })
+
+  it('counts the time of an ended session up to its end', () => {
+    show(one({ state: 'ended', ended_at: '2026-12-29T11:58:00Z' }))
+    vi.setSystemTime(now)
+    click(button())
+    expect(popup()!.querySelector('[data-status="in_progress"] .item-time')!.textContent).toBe('10 min')
   })
 
   it.each(['touch', 'pen'])('opens a sheet for a %s tap, and gives the focus back', async (pointerType) => {

@@ -8,6 +8,9 @@ export const hasPlan = (s: Summary): boolean => s.goal !== null && !s.plan_over
 export const currentItems = (s: Summary): SummaryItem[] =>
   hasPlan(s) ? s.items.filter((item) => item.status === 'in_progress') : []
 
+/** How far a finished or earlier plan got; one with nothing left to count was cancelled. */
+export const progressWords = (done: number, total: number): string => (total === 0 ? 'cancelled' : `${done} of ${total} done`)
+
 /** What the session is after: its goal, or what stands in for one. */
 export function goalLine(s: Summary): string {
   if (hasPlan(s)) {
