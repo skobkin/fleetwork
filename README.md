@@ -1,5 +1,364 @@
 # Fleetwork
 
-Self-hosted dashboard that shows the plans and live status of your coding agents (Claude Code, Codex) across machines.
+A self-hosted dashboard for coding agents. Claude Code and Codex sessions on all
+your machines appear as cards with their plan, progress and state (working,
+waiting for you, idle, quiet or ended), updated live.
 
-Work in progress.
+It has three parts:
+
+- **Server:** one Go binary with the web interface built in, shipped as a
+  container image. It keeps its data in SQLite and has a single user.
+- **Client:** `fleetwork-client`, a small program on each machine that runs your
+  agents. The harness hooks call it.
+- **Plugin:** the hooks and a short skill for Claude Code and Codex.
+
+Agents write their plans with two MCP tools, `plan_set` and `plan_update`, which
+the server offers at `/mcp`.
+
+The client runs on Linux and macOS (amd64 and arm64). The setup steps below were
+checked with Claude Code 2.1.358 and Codex CLI 0.173.0.
+
+## Deploying the server
+
+You need Docker with Compose, and Traefik attached to a Docker network. The
+example expects the network `traefik`, the entry point `websecure` and the
+certificate resolver `letsencrypt`; all three can be changed in `.env`.
+
+1. Copy [docker-compose.example.yml](docker-compose.example.yml) to
+   `docker-compose.yml` and [.env.dist](.env.dist) to `.env`.
+2. [Create the password hash](#password-hash).
+3. In `.env`, set `FW_PUBLIC_URL`, `FW_PASSWORD_HASH`, `FLEETWORK_DOMAIN` and
+   `FW_TRUSTED_PROXIES` (the subnet of the Traefik network).
+4. Start it with `docker compose up -d`.
+5. Open your `FW_PUBLIC_URL`, sign in, and add a machine on the Machines page.
+
+The example publishes no port: only Traefik reaches the container. Without
+Traefik, put your own HTTPS reverse proxy in front of port 8080, with WebSocket
+forwarding.
+
+The container runs as uid 10001 and keeps its database in `/data`. A named volume
+works as it is; give a bind-mounted directory to `10001:10001` first. To back it
+up, stop the container and copy the whole directory.
+
+To update, run `docker compose pull && docker compose up -d`. To build the image
+yourself, run `docker build --build-arg VERSION=v0.1.0 -t fleetwork:local .` in
+a checkout of the release tag. The version is what the web interface uses to link
+to the matching client.
+
+### Password hash
+
+```sh
+docker run --rm -it skobkin/fleetwork hash-password
+```
+
+It asks for a password and prints a line such as:
+
+```
+FW_PASSWORD_HASH='$argon2id$v=19$m=65536,t=3,p=4$...'
+```
+
+Put the whole line into `.env`. **Keep the single quotes.** Without them Compose
+treats the `$` signs as variables and the server gets a broken hash.
+
+Instead of the variable, `FW_PASSWORD_HASH_FILE` can name a mounted file that
+holds either the line or the bare hash, readable by uid 10001. Changing the
+password ends all browser sessions.
+
+### Variables
+
+The server is configured by environment variables only. An unknown `FW_` variable
+stops it at startup, and an empty value counts as unset.
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `FW_PUBLIC_URL` | required | Address you open in the browser, such as `https://fleetwork.example.com`, without a path. `http` is accepted for loopback addresses only. |
+| `FW_PASSWORD_HASH` | one of the two is required | Argon2id hash of the password. |
+| `FW_PASSWORD_HASH_FILE` | one of the two is required | File holding the hash. |
+| `FW_LISTEN_ADDR` | `:8080` | Listen address, `host:port` or `:port`. |
+| `FW_DB_PATH` | `/data/fleetwork.db` | SQLite database file. |
+| `FW_TRUSTED_PROXIES` | empty | Comma-separated addresses or CIDR ranges of reverse proxies whose `X-Forwarded-For` is believed. |
+| `FW_RETENTION_DAYS` | `30` | Days an ended session stays in the history. |
+| `FW_IDLE_END_HOURS` | `4` | Hours without a signal after which an idle or quiet session is ended. |
+| `FW_UI_SESSION_IDLE_DAYS` | `7` | A browser login ends after this many days without use. |
+| `FW_UI_SESSION_MAX_DAYS` | `30` | A browser login ends after this many days in any case. |
+| `FW_LOG_LEVEL` | `info` | `debug`, `info`, `warn` or `error`. |
+| `FW_LOG_FORMAT` | `text` | `text` or `json`. |
+
+Set `FW_TRUSTED_PROXIES` behind a proxy. Failed logins are limited to 5 per
+address and 30 in total per 15 minutes; without the setting every visitor has the
+proxy's address.
+
+### Machines and keys
+
+Each machine has its own key, created on the Machines page and shown once, along
+with ready-to-paste setup commands. In an emergency the server's command line can
+list and revoke them:
+
+```sh
+docker compose exec fleetwork fleetwork keys list
+docker compose exec fleetwork fleetwork keys revoke <machine name or id>
+```
+
+## Installing on a machine
+
+Create a key for the machine first. Below, `https://fleetwork.example.com` and
+`YOUR_KEY` stand for your server and that key; the page that shows a new key has
+them filled in. Pasted commands leave the key in your shell history.
+
+Claude Code and Codex use the same client, so install it once.
+
+### The client
+
+Download the archive for your system and `checksums.txt` from the
+[releases](https://git.skobk.in/skobkin/fleetwork/releases) into an empty folder.
+Take the release that matches your server's version. The archive is
+`fleetwork-client_<version>_<os>_<arch>.tar.gz`, where `<os>` is `linux` or
+`darwin` (macOS) and `<arch>` is `amd64` or `arm64`.
+
+The git host has a bot check that may refuse `curl` downloads of release files.
+If that happens, download them in a browser.
+
+On Linux, run in that folder:
+
+```sh
+sha256sum --check --ignore-missing checksums.txt &&
+mkdir -p ~/.local/bin &&
+tar -xzf fleetwork-client_*.tar.gz -C ~/.local/bin fleetwork-client &&
+~/.local/bin/fleetwork-client configure --url https://fleetwork.example.com --key YOUR_KEY
+```
+
+On macOS, replace the first line with
+`shasum -a 256 --check --ignore-missing checksums.txt &&`.
+
+The hooks find the client on `PATH` or at `~/.local/bin/fleetwork-client`. With
+`--key -` the client reads the key from standard input instead. It saves both
+values to `~/.config/fleetwork/client.json`, readable by you only.
+
+## Claude Code
+
+### 1. Client
+
+[Install the client](#the-client).
+
+### 2. MCP server
+
+```sh
+claude mcp add --scope user --transport http fleetwork https://fleetwork.example.com/mcp \
+    --header "Authorization: Bearer YOUR_KEY"
+```
+
+The server must be named `fleetwork`, because the hooks match the tool names.
+Only the `Bearer` scheme works.
+
+### 3. Plugin
+
+Choose one source.
+
+**From Git** (recommended; the `.git` ending is required, without it Claude Code
+does not treat the address as a repository):
+
+```sh
+claude plugin marketplace add https://git.skobk.in/skobkin/fleetwork.git
+claude plugin install fleetwork@fleetwork
+```
+
+**From a release:** download `fleetwork-plugin_<version>.zip` (and check it
+against `checksums.txt` as above), then unpack it into a folder that stays where
+it is, because Claude Code reads the plugin from it:
+
+```sh
+unzip fleetwork-plugin_*.zip -d ~/.local/share/fleetwork-plugin
+claude plugin marketplace add ~/.local/share/fleetwork-plugin
+claude plugin install fleetwork@fleetwork
+```
+
+Start a new Claude Code session afterwards.
+
+## Codex
+
+### 1. Client
+
+[Install the client](#the-client).
+
+### 2. MCP server
+
+`codex mcp add` has no option for storing a key, so add this to
+`~/.codex/config.toml`:
+
+```toml
+[mcp_servers.fleetwork]
+url = "https://fleetwork.example.com/mcp"
+http_headers = { "Authorization" = "Bearer YOUR_KEY" }
+default_tools_approval_mode = "approve"
+```
+
+The server must be named `fleetwork`, and only the `Bearer` scheme works.
+`default_tools_approval_mode = "approve"` is needed for the two plan tools to run
+without asking.
+
+### 3. Plugin
+
+Choose one source.
+
+**From Git** (recommended):
+
+```sh
+codex plugin marketplace add https://git.skobk.in/skobkin/fleetwork.git
+codex plugin add fleetwork@fleetwork
+```
+
+**From a release:** download `fleetwork-plugin_<version>.zip`, then:
+
+```sh
+unzip fleetwork-plugin_*.zip -d ~/.local/share/fleetwork-plugin
+codex plugin marketplace add ~/.local/share/fleetwork-plugin
+codex plugin add fleetwork@fleetwork
+```
+
+### 4. Approve the hooks
+
+Open Codex, run `/hooks` and approve the hooks of fleetwork. Until then nothing
+is reported. Codex asks again after a plugin update changes them, so check
+`/hooks` after every update.
+
+## Updating
+
+Update the server first, then each machine. The Machines page flags clients older
+than the server.
+
+**Client:** download the new archive and `checksums.txt` into an empty folder and
+run there (with `shasum -a 256` on macOS, as above):
+
+```sh
+sha256sum --check --ignore-missing checksums.txt &&
+tar -xzf fleetwork-client_*.tar.gz -C ~/.local/bin fleetwork-client
+```
+
+The configuration stays.
+
+**Plugin from Git:**
+
+```sh
+# Claude Code
+claude plugin marketplace update fleetwork
+claude plugin update fleetwork@fleetwork
+# Codex
+codex plugin marketplace upgrade fleetwork
+```
+
+**Plugin from a release:** unpack the new zip over the old folder with
+`unzip -o fleetwork-plugin_<version>.zip -d ~/.local/share/fleetwork-plugin`, then:
+
+```sh
+# Claude Code
+claude plugin marketplace update fleetwork
+claude plugin update fleetwork@fleetwork
+# Codex
+codex plugin add fleetwork@fleetwork
+```
+
+Restart running sessions, and approve the hooks again in Codex (`/hooks`).
+
+## Replacing a key
+
+Use "Replace key" on the Machines page; the old key stops working at once. Then,
+on that machine:
+
+```sh
+~/.local/bin/fleetwork-client configure --url https://fleetwork.example.com --key YOUR_NEW_KEY
+
+# Claude Code
+claude mcp remove --scope user fleetwork
+claude mcp add --scope user --transport http fleetwork https://fleetwork.example.com/mcp \
+    --header "Authorization: Bearer YOUR_NEW_KEY"
+
+# Codex: remove the old entry, then add the block from above with the new key
+codex mcp remove fleetwork
+```
+
+## Removal
+
+```sh
+# Claude Code
+claude plugin uninstall fleetwork@fleetwork
+claude plugin marketplace remove fleetwork
+claude mcp remove --scope user fleetwork
+
+# Codex
+codex plugin remove fleetwork@fleetwork
+codex plugin marketplace remove fleetwork
+codex mcp remove fleetwork
+
+# The client, its configuration and state
+rm ~/.local/bin/fleetwork-client
+rm -r ~/.config/fleetwork
+rm -rf ~/.local/state/fleetwork
+```
+
+Delete `~/.local/share/fleetwork-plugin` too if you installed from a release, and
+revoke the machine's key on the Machines page.
+
+## Troubleshooting
+
+Start on the machine that isn't showing up:
+
+```sh
+~/.local/bin/fleetwork-client doctor
+```
+
+It checks the configuration, the connection, the key, the versions, the plugin,
+the hooks and the MCP server of both harnesses, and never prints the key. Lines
+marked `FAIL` say what to do.
+
+A missing client or a dead server never blocks an agent: the hooks stay silent.
+So a machine that shows nothing is the usual sign of a problem.
+
+| Symptom | Check |
+|---|---|
+| No card for a session | Run `doctor`. In Codex, approve the hooks in `/hooks`. Restart the session after installing. |
+| Cards appear, but never a plan | The MCP server must be named `fleetwork` and have the current key. Agents are asked to skip plans for questions and trivial edits. |
+| Codex asks before every plan update | Add `default_tools_approval_mode = "approve"` to `[mcp_servers.fleetwork]`. |
+| Updates lag after the server was down | After a failure the client holds back routine tool events for 60 seconds. |
+| Sign-in or changes are refused with "the origin is not allowed" | Open the interface at exactly `FW_PUBLIC_URL`. |
+| The container doesn't start | `docker compose logs fleetwork` names the variable at fault. |
+
+## What is sent
+
+For each hook event the client sends: the event name and time, the client version,
+the harness, the session ID, a sub-agent's ID and type, the working directory (the
+full path), the project name and Git branch, the model, the permission mode, how a
+session started, the tool **name** and call ID, the notification type, whether a
+stop was already blocked, and the number of background tasks.
+
+The plan tools send what the agent writes into them: the goal, the item texts,
+notes and the reason for a revision.
+
+The client never sends your prompts, tool input or output, or the agent's
+messages.
+
+In the other direction the server can add short texts to the agent's context: an
+instruction to keep a plan, one reminder, and the current plan after a resume or
+compaction. It can also block a stop once per turn while items are still in
+progress.
+
+## Token cost
+
+<!-- token measurements: filled in after the end-to-end test -->
+
+## Known limits
+
+- Approving a permission request isn't reported by the harnesses, so a card shows
+  waiting until that call finishes.
+- With several parallel calls of the same tool, a question can stay open until the
+  other call ends.
+- A long tool call and a killed machine look the same to the server. After 15
+  minutes without a signal the card is marked as unconfirmed.
+- Codex doesn't report background tasks when a turn ends, so its session is shown
+  as idle while they run.
+- Sub-agents are shown as activity only; they have no plans of their own.
+- A machine can have at most 200 open sessions, and a plan at most 100 items.
+- There is one user and one password.
+
+## Licence
+
+[MIT](LICENSE)
