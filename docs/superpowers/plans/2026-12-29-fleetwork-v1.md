@@ -248,13 +248,13 @@ Use the `frontend-design` skill. Dense and calm; state is the strongest signal a
 
 **Structure:** `src/api/{client,ws,types}.ts`, `src/stores/{session,fleet,prefs}.ts`, `src/lib/{group,filter,sort,time,shell,setup}.ts`, `src/pages/{Login,Overview,Details,History,Machines}.tsx`, `src/components/`.
 
-- [ ] Type tests: the shared JSON fixtures parse as the declared types.
-- [ ] Store tests: snapshot replaces everything; updates and removals; reconnect with backoff 1 s to 30 s with jitter; on wake or reconnect a fresh snapshot drops ended sessions; a 401 leads to the login page.
-- [ ] `group`, `filter`, `sort` tests: groups machine, project, harness, none; pinned first; default `last_change_at` descending; goal search, item text only with the switch on; minor sessions (no plan, under 8 tool calls) collapsed; "with plan only".
-- [ ] `shell` tests: `cd '<cwd>' && claude --resume <id>` and `codex resume <id>`; paths with spaces, `'`, `$()`, newlines and a leading `-`; an ID outside the allowed characters gives no command.
-- [ ] `setup` tests: exact Claude command and Codex TOML from the spec with URL and key filled in, `claude plugin marketplace add https://git.skobk.in/skobkin/fleetwork.git`, `claude plugin install fleetwork@fleetwork`, `codex plugin marketplace add …`, `codex plugin add fleetwork@fleetwork`.
-- [ ] Component tests: agent text containing HTML shows as text; the key disappears after leaving the page; preferences survive a reload.
-- [ ] Run lint, typecheck, tests and build in the container; commit in logical steps.
+- [x] Type tests: the shared JSON fixtures parse as the declared types.
+- [x] Store tests: snapshot replaces everything; updates and removals; reconnect with backoff 1 s to 30 s with jitter; on wake or reconnect a fresh snapshot drops ended sessions; a 401 leads to the login page.
+- [x] `group`, `filter`, `sort` tests: groups machine, project, harness, none; pinned first; default `last_change_at` descending; goal search, item text only with the switch on; minor sessions (no plan, under 8 tool calls) collapsed; "with plan only".
+- [x] `shell` tests: `cd '<cwd>' && claude --resume <id>` and `codex resume <id>`; paths with spaces, `'`, `$()`, newlines and a leading `-`; an ID outside the allowed characters gives no command.
+- [x] `setup` tests: exact Claude command and Codex TOML from the spec with URL and key filled in, `claude plugin marketplace add https://git.skobk.in/skobkin/fleetwork.git`, `claude plugin install fleetwork@fleetwork`, `codex plugin marketplace add …`, `codex plugin add fleetwork@fleetwork`.
+- [x] Component tests: agent text containing HTML shows as text; the key disappears after leaving the page; preferences survive a reload.
+- [x] Run lint, typecheck, tests and build in the container; commit in logical steps.
 
 ### Task 8 (D): Hook client and plugin
 
