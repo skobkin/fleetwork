@@ -40,3 +40,18 @@ describe('the colour of finished sessions', () => {
     }
   })
 })
+
+describe('the logo that leads home', () => {
+  const rules = (selector: string): string =>
+    [...css.matchAll(new RegExp(`(?:^|\\n)\\s*${selector.replace('.', '\\.')} \\{([^{}]*)\\}`, 'g'))].map((m) => m[1]!).join('')
+
+  it('looks like the logo, not like a link', () => {
+    // The logo takes the text colour; as a link it would take the link colour.
+    expect(rules('header .home')).toMatch(/\bcolor: inherit;/)
+    expect(rules('header .home')).toMatch(/text-decoration: none;/)
+  })
+
+  it('is no wider than the logo where the grid stacks the header', () => {
+    expect(rules('header .home')).toMatch(/place-self: end start;/)
+  })
+})
