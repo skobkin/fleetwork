@@ -115,21 +115,18 @@ func TestReminderRearmsAfterFinishedPlan(t *testing.T) {
 	r.quietCalls(10) // an open plan needs no reminder
 	mustUpdate(t, r, ItemUpdate{ID: "p1.1", Status: "done"})
 	r.quietCalls(10) // wrapping up in the same turn
-	// In plan mode the prompt says nothing, so the reminder follows.
-	r.apply(hookproto.EventUserPromptSubmit, mode("plan"))
-	r.quietCalls(7)
-	if reply := r.toolCall(); reply.Context != ReminderText {
-		t.Fatalf("after re-arm: %q", reply.Context)
+	// The note of the next prompt is the reminder.
+	if reply, _ := r.apply(hookproto.EventUserPromptSubmit); reply.Context != NoteText {
+		t.Fatalf("no note: %q", reply.Context)
 	}
-	r.apply(hookproto.EventUserPromptSubmit)
 	r.quietCalls(10)
 }
 
-func TestReminderNotInPlanMode(t *testing.T) {
+func TestReminderInPlanMode(t *testing.T) {
 	r := in(t, StateWorking)
-	r.quietCalls(12, mode("plan"))
-	if reply := r.toolCall(mode("default")); reply.Context != ReminderText {
-		t.Fatalf("after plan mode: %q", reply.Context)
+	r.quietCalls(7, mode("plan"))
+	if reply := r.toolCall(mode("plan")); reply.Context != ReminderText {
+		t.Fatalf("8th call in plan mode: %q", reply.Context)
 	}
 }
 

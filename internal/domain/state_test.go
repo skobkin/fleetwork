@@ -502,19 +502,11 @@ func TestNote(t *testing.T) {
 		t.Errorf("told twice: %q", reply.Context)
 	}
 
-	// Not in plan mode; the ordinary reminder follows afterwards.
+	// In plan mode too.
 	r = finished()
 	reply, changes = r.apply(hookproto.EventUserPromptSubmit, mode("plan"))
-	if reply.Context != "" || r.s.Reminded || !r.s.Plan.Rearmed || slices.Contains(kinds(changes), ChangeReminded) {
+	if reply.Context != NoteText || !r.s.Reminded || !slices.Contains(kinds(changes), ChangeReminded) {
 		t.Fatalf("plan mode: %q %+v", reply.Context, r.s)
-	}
-	var texts []string
-	for range reminderAfter {
-		reply, _ := r.apply(hookproto.EventPostToolUse, tool("Bash"))
-		texts = append(texts, reply.Context)
-	}
-	if texts[reminderAfter-1] != ReminderText {
-		t.Errorf("reminders: %q", texts)
 	}
 
 	// Not for an open plan.
@@ -631,4 +623,70 @@ func TestOlderClient(t *testing.T) {
 	r.wait(time.Second)
 	r.sweep()
 	r.wantRunning()
+}
+
+// The end of work that a timeout gave up was not seen, so nothing is finished.
+func TestTimeoutsNeverFinish(t *testing.T) {
+	after := func(start func(*rig)) *rig {
+		r := in(t, StateWorking)
+		done(t, r)
+		start(r)
+
+		return r
+	}
+	// An unlisted agent at 30 min after the turn.
+	r := after(func(r *rig) {
+		r.apply(hookproto.EventSubagentStart, agent("a1"))
+		r.apply(hookproto.EventStop)
+	})
+	r.wait(SubagentTimeout)
+	changes := r.sweep()
+	r.want(StateIdle)
+	if Finished(r.s) || changes[len(changes)-1].Data["finished"] != "" {
+		t.Errorf("unlisted agent: %+v", changes)
+	}
+
+	// A listed one at 2 h, while other events keep coming.
+	r = after(func(r *rig) {
+		r.apply(hookproto.EventSubagentStart, agent("a1"))
+		r.apply(hookproto.EventStop, listed(1, "a1"))
+	})
+	for range 12 {
+		r.wait(10 * time.Minute)
+		r.apply(hookproto.EventNotification, notification("idle_prompt"))
+		r.sweep()
+	}
+	r.wantRunning()
+	r.want(StateIdle)
+	if Finished(r.s) {
+		t.Error("listed agent")
+	}
+
+	// A tool dropped while another sub-agent runs, which ends normally later.
+	r = after(func(r *rig) {
+		r.apply(hookproto.EventSubagentStart, agent("a1"))
+		r.apply(hookproto.EventSubagentStart, agent("a2"))
+		r.pre("Bash", "s1", agent("a1"))
+		r.apply(hookproto.EventStop)
+	})
+	for range 11 {
+		r.wait(11 * time.Minute)
+		r.apply(hookproto.EventPostToolUse, agent("a2"), tool("Read"))
+		r.sweep()
+	}
+	r.wantTools()
+	r.apply(hookproto.EventSubagentStop, agent("a1"))
+	r.apply(hookproto.EventSubagentStop, agent("a2"))
+	r.want(StateIdle)
+	if Finished(r.s) {
+		t.Error("dropped tool")
+	}
+
+	// Background tasks.
+	r = after(func(r *rig) { r.apply(hookproto.EventStop, background(1)) })
+	r.wait(LongRunningLimit)
+	r.sweep()
+	if r.s.TurnDone {
+		t.Error("background task")
+	}
 }

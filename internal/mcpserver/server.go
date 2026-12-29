@@ -31,7 +31,8 @@ import (
 // Every agent session pays for these in tokens, so keep them short.
 const (
 	setDescription = "Create or revise this session's plan, shown live to the user. " +
-		"Use short items. Keep ids to keep history; omitted unfinished items are cancelled."
+		"Use short items. Keep ids to keep history; omitted unfinished items are cancelled. " +
+		"Only the user's dashboard changes, so call it in plan mode too, with planning steps as items."
 	updateDescription = "Change items of the plan. Put several status changes into one call. " +
 		"Use blocked when waiting for the user."
 
@@ -122,8 +123,11 @@ func tool(name, description, schema string) *mcp.Tool {
 		Description: description,
 		InputSchema: json.RawMessage(schema),
 		// Claude Code then offers the tool without a tool search step.
-		Meta:        mcp.Meta{"anthropic/alwaysLoad": true},
-		Annotations: &mcp.ToolAnnotations{DestructiveHint: &no, OpenWorldHint: &no},
+		Meta: mcp.Meta{"anthropic/alwaysLoad": true},
+		// The tools write only to the user's dashboard, never to the project.
+		// Without the read-only hint Claude Code asks before each call in plan
+		// mode, whatever the allow rules say.
+		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true, DestructiveHint: &no, OpenWorldHint: &no},
 	}
 }
 

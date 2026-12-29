@@ -157,7 +157,7 @@ func ApplyEvent(s *Session, e hookproto.Event, now time.Time) (hookproto.Reply, 
 	s.LastEventAt = now
 	main := e.AgentID == ""
 	if main && !stale && e.PermissionMode != "" {
-		s.PlanMode = planning(e)
+		s.PlanMode = e.PermissionMode == "plan"
 	}
 	// Compaction starts a session again inside a running one: only activity.
 	began := e.Event == hookproto.EventUserPromptSubmit ||
@@ -471,11 +471,9 @@ func (t *transition) prompt(e hookproto.Event) {
 	}
 	s.PromptID = e.PromptID
 	if p := s.Plan; p != nil && p.Finished() && !p.Rearmed {
-		p.Rearmed, s.Reminded, s.CallsSincePlan = true, false, 0
-		if !planning(e) {
-			t.note, s.Reminded = true, true
-			t.add(ChangeReminded, map[string]string{})
-		}
+		// The note takes the place of the reminder.
+		p.Rearmed, s.Reminded, s.CallsSincePlan, t.note = true, true, 0, true
+		t.add(ChangeReminded, map[string]string{})
 	}
 	s.State = StateWorking
 }
@@ -491,10 +489,6 @@ func (t *transition) report() {
 	}
 	s.State, s.TurnDone = StateWorking, false
 }
-
-// planning reports whether the agent is in plan mode, where it is neither told
-// nor reminded to make a plan.
-func planning(e hookproto.Event) bool { return e.PermissionMode == "plan" }
 
 // handsBack reports whether a sub-agent delivered its report, which ends it.
 func handsBack(e hookproto.Event) bool {
@@ -595,7 +589,7 @@ func (t *transition) settle() {
 func (t *transition) remind(e hookproto.Event) bool {
 	s := t.s
 	finished := e.Event == hookproto.EventPostToolUse || e.Event == hookproto.EventPostToolUseFailure
-	if !finished || e.AgentID != "" || isPlanTool(e.Tool) || planning(e) ||
+	if !finished || e.AgentID != "" || isPlanTool(e.Tool) ||
 		s.Reminded || s.CallsSincePlan < reminderAfter || (s.Plan != nil && !s.Plan.Rearmed) {
 		return false
 	}
@@ -827,7 +821,7 @@ func Sweep(s *Session, now time.Time, idleEnd time.Duration) []Change {
 	}
 	s.notAfter(now)
 	t := begin(s, now)
-	calls := len(s.Tools)
+	calls, tasks := len(s.Tools), s.BackgroundTasks
 	s.Tools = slices.DeleteFunc(s.Tools, func(tool ToolInFlight) bool { return now.Sub(tool.StartedAt) >= LongRunningLimit })
 	oldTool := len(s.Tools) < calls
 	expired := false
@@ -875,6 +869,10 @@ func Sweep(s *Session, now time.Time, idleEnd time.Duration) []Change {
 	resting := s.State == StateIdle || s.State == StateQuiet
 	if !busy && (resting && silent >= idleEnd || s.State == StateWaiting && silent >= WaitingEndAfter) {
 		s.State, s.Tools, s.Waits, s.BackgroundTasks = StateEnded, nil, nil, 0
+	}
+	// The end of what a timeout gave up was not seen, so nothing is finished.
+	if oldTool || expired || s.BackgroundTasks < tasks {
+		s.TurnDone = false
 	}
 
 	return t.commit("")

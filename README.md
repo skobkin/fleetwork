@@ -449,6 +449,8 @@ one line. Hooks that only report activity add nothing.
   hours, then marks the card as quiet and unconfirmed.
 - Codex doesn't report background tasks when a turn ends, so its session is shown
   as idle while they run.
+- Codex doesn't report its Plan mode, and its agent declines the plan tools
+  there by itself.
 - Sub-agents are shown as activity only; they have no plans of their own.
 - A machine can have at most 200 open sessions, and a plan at most 100 items.
 - A machine gets 1,000 new sessions and 20 MB of plan data a day, refilled over

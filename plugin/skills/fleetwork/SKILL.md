@@ -12,6 +12,8 @@ Keep it true and cheap: two tools, short texts.
 
 - Plan work with several steps, before you start it.
 - Skip questions, lookups and trivial edits.
+- The tools only update the user's dashboard: use them in plan mode too, with
+  the planning steps as items.
 
 ## Writing the plan
 

@@ -58,7 +58,7 @@ The **session** is the main entity; plans are an optional part of it. SQLite tab
 - **Background work:** if a turn ends while background tasks are still running, the session stays "working" and the stop is not blocked. Claude Code lists such tasks in its stop event; Codex doesn't, so there the session becomes idle. When the list is complete, running sub-agents it leaves out end at once (unless heard from after the stop was sent), those in it are kept or added, and they are not counted a second time as tasks.
 - **Background reports** arrive as prompts. During a turn one is only activity. After a turn it starts a new one, but keeps the command, the plan and the other sub-agents as they are.
 - **Commands and plan mode:** the card shows the slash command of the last prompt, and whether the main agent is in plan mode. Codex doesn't say either.
-- **Finished:** a session is finished when it is idle after a stop that went through, with no plan item open. A prompt, a report, a tool call of the main agent, an interrupt, a stop failure or a new start takes that back. Silence never sets it.
+- **Finished:** a session is finished when it is idle after a stop that went through, with no plan item open. A prompt, a report, a tool call of the main agent, an interrupt, a stop failure or a new start takes that back. So does a timeout that ends a sub-agent or drops a tool or background tasks, since that work's end was not seen. Silence never sets it.
 - **Late events:** each event carries the client's start time, and an older event never overwrites a newer state of the same agent (the main agent or one sub-agent). Their hooks run separately, so times of different agents are not compared. A session end counts even if it arrives late, unless a newer prompt or session start (not the one after compaction) has already come in.
 - **Lost endings:** a sub-agent ends when it hands its report back (`SubagentHandback`), when the `Agent` call that spawned it returns as completed in the foreground, and when a stop's list leaves it out. One with no activity for 30 min counts as finished; if a stop listed it, or with a tool in flight, it gets the same 2 h as the main agent, and with an open question the same 24 h. A waiting session is unpinned after 4 h.
 - **Reopening:** any new event reopens an ended session, except the end of a sub-agent, which can arrive while the session closes, and the late end of a call that was still running at a session end event. After a timeout, the end of such a call does reopen the session. Clear and fork create a new one.
@@ -67,6 +67,7 @@ The **session** is the main entity; plans are an optional part of it. SQLite tab
 **Known limits**, because the harnesses send no event for these:
 - Approving a permission request isn't reported, so the card shows waiting until that call finishes.
 - With several parallel calls of the same tool, a question can stay open until the other call ends.
+- Codex doesn't report its Plan mode, and its agent declines the plan tools there by itself.
 
 #### Hook events (verified live on Claude Code 2.1.358 and Codex CLI 0.173.0)
 
@@ -98,6 +99,8 @@ The **session** is the main entity; plans are an optional part of it. SQLite tab
 
 Models invent IDs such as `1` and `2` on their first call (seen in both harnesses). Unknown IDs in `plan_set` are ignored and the server assigns its own; in `plan_update` they are an error that lists the valid IDs.
 
+Both tools are marked read-only: they write only to the user's dashboard, never to the project, and without the hint Claude Code asks before each call in plan mode. The `plan_set` description and the skill tell agents to use them in plan mode, with planning steps as items.
+
 Replies are one line (`4/9 done`) plus any new IDs. No tool lists or reads other sessions. Goal, item text, note, item count and sessions per key all have limits.
 
 ### Identity and isolation
@@ -127,8 +130,8 @@ One plugin (`plugin/`) for both harnesses with the hooks and a short skill. Hook
 
 ### Enforcement
 - **Session start:** a short instruction (under 150 tokens): plan multi-step work, tick as you go, skip Q&A.
-- **Reminder:** once, after 8 tool calls by the main agent with no plan. Finishing a plan re-arms it for the next task. Not in plan mode, and sub-agent calls don't count.
-- **Note:** the first prompt after a finished plan says that the plan is still shown and asks for a new one for multi-step work. It takes the place of the reminder. In plan mode there is no note, and the reminder follows after it.
+- **Reminder:** once, after 8 tool calls by the main agent with no plan. Sub-agent calls don't count. It fires in plan mode too.
+- **Note:** the first prompt after a finished plan says that the plan is still shown and asks for a new one for multi-step work. It takes the place of the reminder for the next task, in plan mode too.
 - **Stop:** blocked at most once per user turn, if items are `in_progress`. Not when `stop_hook_active` is set, or sub-agents or background tasks are running. The message says to set the item to `done` or `blocked` and then stop, not to continue working, so an agent that is asking you a question doesn't carry on without the answer.
 - **Sub-agents:** told at start not to use the plan tools.
 

@@ -159,6 +159,10 @@ func TestOnlyTheTwoTools(t *testing.T) {
 		if tool.OutputSchema != nil {
 			t.Errorf("%s has an output schema", tool.Name)
 		}
+		// Without the hint, Claude Code asks before each call in plan mode.
+		if a := tool.Annotations; a == nil || !a.ReadOnlyHint {
+			t.Errorf("%s is not marked read-only", tool.Name)
+		}
 		if tool.Meta["anthropic/alwaysLoad"] != true {
 			t.Errorf("%s is not marked to load up front", tool.Name)
 		}

@@ -51,7 +51,7 @@ type Plan struct {
 	LastItem   int    // the highest item number used
 
 	// Rearmed is set while every item is done or cancelled and a prompt has
-	// come since: the plan is over and the reminder may fire again.
+	// come since: the plan is over and the agent has been told so.
 	Rearmed bool
 }
 

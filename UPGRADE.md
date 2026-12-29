@@ -26,6 +26,14 @@ The plugin may update itself before you update anything else. That is safe: the
 hooks never block an agent. Until the server is updated, the turn of a slash
 command may appear only with its first tool call.
 
+### Behaviour changes
+
+- Both plan tools are marked read-only, so Claude Code runs them in plan mode
+  without asking. They write only to your dashboard.
+- Agents are reminded and told about a finished plan in plan mode too.
+- A session whose work was given up by a timeout is shown as idle or quiet, not
+  finished.
+
 ### API changes
 
 - A session has `items`, which replaces `item_texts` and `current_item`.
