@@ -42,7 +42,7 @@ func newServer(t *testing.T) *server {
 	}
 	svc := fleet.New(store, fleet.Config{IdleEnd: time.Hour, Retention: time.Hour}, func() time.Time { return now }, nil)
 
-	return &server{store: store, machine: m.ID, handler: ingest.New(svc)}
+	return &server{store: store, machine: m.ID, handler: ingest.New(svc, "1.2.3")}
 }
 
 func (s *server) post(t *testing.T, body string) *httptest.ResponseRecorder {
@@ -78,11 +78,11 @@ func TestReplies(t *testing.T) {
 	if err := json.Unmarshal(w.Body.Bytes(), &reply); err != nil {
 		t.Fatal(err)
 	}
-	if w.Code != http.StatusOK || reply.Context != domain.StartText || w.Header().Get("Content-Type") != "application/json" {
+	if w.Code != http.StatusOK || reply.Context != domain.StartText || reply.ServerVersion != "1.2.3" || w.Header().Get("Content-Type") != "application/json" {
 		t.Fatalf("status %d, %q", w.Code, w.Body.String())
 	}
 	w = s.post(t, event(hookproto.EventUserPromptSubmit))
-	if w.Code != http.StatusOK || strings.TrimSpace(w.Body.String()) != "{}" {
+	if w.Code != http.StatusOK || strings.TrimSpace(w.Body.String()) != `{"server_version":"1.2.3"}` {
 		t.Fatalf("status %d, %q", w.Code, w.Body.String())
 	}
 }

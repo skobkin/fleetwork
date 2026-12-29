@@ -109,6 +109,8 @@ type Event struct {
 type Reply struct {
 	Context string `json:"context,omitempty"` // becomes additionalContext
 	Block   string `json:"block,omitempty"`   // becomes a stop block with this reason
+	// ServerVersion is what an older client updates itself to.
+	ServerVersion string `json:"server_version"`
 }
 
 var (

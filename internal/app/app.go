@@ -112,7 +112,7 @@ func (a *App) assemble(ctx context.Context, cfg config.Config, clock func() time
 			Version: buildinfo.Version, PublicURL: cfg.PublicURL, RetentionDays: cfg.RetentionDays,
 		}),
 		WS:       a.hub,
-		Hooks:    ingest.New(a.sessions),
+		Hooks:    ingest.New(a.sessions, buildinfo.Version),
 		MCP:      mcpserver.New(a.sessions),
 		Docs:     apidocs.Handler(),
 		Frontend: frontend.Handler(buildinfo.Version),

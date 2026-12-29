@@ -13,11 +13,12 @@ import (
 	"fleetwork/internal/hookproto"
 )
 
-// New handles POST /hooks/v1/event behind the machine authentication.
+// New handles POST /hooks/v1/event behind the machine authentication. Every
+// reply names the server's version, so that older clients can follow it.
 //
 // The client treats 400, 413 and 422 as a fault of that one event; after any
 // other failure it holds routine events back for a while.
-func New(svc *fleet.Service) http.Handler {
+func New(svc *fleet.Service, version string) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		machineID, ok := httpapi.MachineFrom(r.Context())
 		if !ok {
@@ -48,6 +49,7 @@ func New(svc *fleet.Service) http.Handler {
 			slog.ErrorContext(r.Context(), "handle hook event", "machine", machineID, "error", err)
 			httpapi.WriteProblem(w, http.StatusInternalServerError, "the event could not be stored")
 		default:
+			reply.ServerVersion = version
 			w.Header().Set("Content-Type", "application/json")
 			// A failed write means the caller is gone.
 			_ = json.NewEncoder(w).Encode(reply)

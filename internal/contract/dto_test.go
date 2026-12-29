@@ -182,8 +182,10 @@ func fixtures() map[string]struct {
 			BackgroundAgents: []string{"a11a62e61e5ba7b42"}, AgentsListed: true,
 			SpawnedAgent: "a77a1e47a52455ce5", SpawnedBackground: true,
 		}},
-		"reply_context": {"Reply", hookproto.Reply{Context: domain.SubagentText}},
-		"reply_block":   {"Reply", hookproto.Reply{Block: "Fleetwork items still in progress: p1.2."}},
+		"reply_context": {"Reply", hookproto.Reply{Context: domain.SubagentText, ServerVersion: "v1.0.0"}},
+		"reply_block": {"Reply", hookproto.Reply{
+			Block: "Fleetwork items still in progress: p1.2.", ServerVersion: "v1.0.0",
+		}},
 		"ws_snapshot": {"WSMessage", Snapshot(now, []Summary{
 			summary(domain.StateWorking), summary(domain.StateWaiting), summary(domain.StateIdle),
 		})},

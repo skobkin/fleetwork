@@ -1,3 +1,4 @@
 {
-  "context": "Do not call the Fleetwork plan tools; the main agent owns the plan."
+  "context": "Do not call the Fleetwork plan tools; the main agent owns the plan.",
+  "server_version": "v1.0.0"
 }

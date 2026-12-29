@@ -473,10 +473,11 @@ components:
     Reply:
       type: object
       additionalProperties: false
-      required: []
+      required: [server_version]
       properties:
         context: {type: string}
         block: {type: string}
+        server_version: {type: string, description: an older client updates itself to this version}
     WSMessage:
       type: object
       additionalProperties: false
