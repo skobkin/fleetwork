@@ -261,6 +261,10 @@ func TestMachinesAndKeys(t *testing.T) {
 	if err != nil || key.ID != m.ID || key.Hash != [32]byte{7} {
 		t.Fatalf("lookup: %+v %v", key, err)
 	}
+	// Every request looks the key up, so it reads nothing else.
+	if key.Name != "" || key.KeyPrefix != "aaaaaaaa" || !key.CreatedAt.IsZero() {
+		t.Errorf("lookup reads too much: %+v", key.Machine)
+	}
 	if _, err := s.MachineByKeyPrefix(ctx, "zzzzzzzz"); !errors.Is(err, ErrNotFound) {
 		t.Errorf("unknown prefix: %v", err)
 	}

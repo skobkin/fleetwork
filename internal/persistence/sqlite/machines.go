@@ -144,22 +144,18 @@ func (s *Store) Machines(ctx context.Context) ([]Machine, error) {
 	return out, err
 }
 
-// MachineByKeyPrefix finds the machine a key may belong to. Callers compare
-// the hash. It reads the database every time, so revocation is immediate.
+// MachineByKeyPrefix finds the machine a key may belong to and fills only its
+// ID, key prefix and hash. Callers compare the hash. It reads the database
+// every time, so revocation is immediate.
 func (s *Store) MachineByKeyPrefix(ctx context.Context, prefix string) (MachineKey, error) {
 	var out MachineKey
-	err := s.view(ctx, func(tx *sql.Tx) error {
-		found, err := loadMachines(ctx, tx, "WHERE m.key_prefix = ?", prefix)
-		if err != nil {
-			return err
-		}
-		if len(found) == 0 {
-			return ErrNotFound
-		}
-		out = found[0]
-
-		return nil
-	})
+	var hash []byte
+	err := s.read.QueryRowContext(ctx, "SELECT id, key_prefix, key_hash FROM machines WHERE key_prefix = ?", prefix).
+		Scan(&out.ID, &out.KeyPrefix, &hash)
+	if errors.Is(err, sql.ErrNoRows) {
+		return MachineKey{}, ErrNotFound
+	}
+	copy(out.Hash[:], hash)
 
 	return out, err
 }
