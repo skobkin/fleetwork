@@ -220,11 +220,11 @@ type Notifier interface { SessionChanged(id int64); SessionsRemoved(ids []int64)
 (*Service) Run(ctx) error // sweep every 30 s, retention every hour
 ```
 
-- [ ] Middleware tests: only `Bearer`; missing, malformed, wrong and revoked keys give the same 401; rate limit gives 429; no key text in logs.
-- [ ] Service tests: registration by any event; machine B can't change machine A's session with the same ID; unknown session and any `_fw_agent` are rejected with a clear message; two parallel events keep both tool counts; notifier called once per change.
-- [ ] MCP tests through the SDK client: only the two tools exist; stamp fields are not in the published schema but are accepted; `tools/call` without a stamp returns an error telling the agent the plugin isn't active; stateless calls work without a session header.
-- [ ] Check that Claude Code can load the tools without a tool search step; if a documented server-side or config option exists, use it and note it in the setup block.
-- [ ] Implement, run the Go checks, commit in logical steps.
+- [x] Middleware tests: only `Bearer`; missing, malformed, wrong and revoked keys give the same 401; rate limit gives 429; no key text in logs.
+- [x] Service tests: registration by any event; machine B can't change machine A's session with the same ID; unknown session and any `_fw_agent` are rejected with a clear message; two parallel events keep both tool counts; notifier called once per change.
+- [x] MCP tests through the SDK client: only the two tools exist; stamp fields are not in the published schema but are accepted; `tools/call` without a stamp returns an error telling the agent the plugin isn't active; stateless calls work without a session header.
+- [x] Check that Claude Code can load the tools without a tool search step; if a documented server-side or config option exists, use it and note it in the setup block.
+- [x] Implement, run the Go checks, commit in logical steps.
 
 ### Task 6 (B): User side
 
