@@ -21,10 +21,11 @@ export function onUnauthorized(fn: () => void): void {
 const answerWithin = 20_000
 
 const timedOut = 'The server did not answer in time.'
+const unreachable = 'Cannot reach the server.'
 // For requests that hand out a key, which the server may have done already.
-const keyTimedOut = `${timedOut} The key may still have been created: check the list, and replace the key if you did not see it.`
+const keyMayExist = ' The key may still have been created: check the list, and replace the key if you did not see it.'
 
-async function request<T>(method: string, path: string, body?: unknown, onTimeout = timedOut): Promise<T> {
+async function request<T>(method: string, path: string, body?: unknown, givesKey = false): Promise<T> {
   const abort = new AbortController()
   // Runs until the body has been read, not only until the headers.
   const timer = setTimeout(() => abort.abort(), answerWithin)
@@ -50,7 +51,7 @@ async function request<T>(method: string, path: string, body?: unknown, onTimeou
     if (e instanceof ApiError) {
       throw e
     }
-    throw new ApiError(0, abort.signal.aborted ? onTimeout : 'Cannot reach the server.')
+    throw new ApiError(0, (abort.signal.aborted ? timedOut : unreachable) + (givesKey ? keyMayExist : ''))
   } finally {
     clearTimeout(timer)
   }
@@ -65,7 +66,7 @@ export const api = {
     request<SessionList>('GET', `/sessions?scope=history${before === null ? '' : `&before=${before}`}`),
   session: (id: number) => request<Detail>('GET', `/sessions/${id}`),
   machines: () => request<{ machines: Machine[] }>('GET', '/machines'),
-  createMachine: (name: string) => request<MachineKey>('POST', '/machines', { name }, keyTimedOut),
-  replaceKey: (id: number) => request<MachineKey>('POST', `/machines/${id}/key`, undefined, keyTimedOut),
+  createMachine: (name: string) => request<MachineKey>('POST', '/machines', { name }, true),
+  replaceKey: (id: number) => request<MachineKey>('POST', `/machines/${id}/key`, undefined, true),
   revokeKey: (id: number) => request<void>('DELETE', `/machines/${id}/key`)
 }

@@ -297,6 +297,28 @@ describe('details', () => {
     expect(screen.getByRole('button', { name: 'Try again' })).toBeTruthy()
   })
 
+  it('notices that the open, ended session was deleted, among other removals', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    let deleted = false
+    replies['GET /api/v1/sessions/7'] = () =>
+      deleted ? [404, { detail: 'no such session' }] : [200, { ...reply, state: 'ended', ended_at: at() }]
+    await open('/sessions/7')
+    await screen.findByText('Step 2')
+    // Let the fetch that follows the first snapshot pass.
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(2000)
+    })
+    deleted = true
+    await act(() => {
+      FakeSocket.last.send({ type: 'session_removed', id: 7 })
+      FakeSocket.last.send({ type: 'session_removed', id: 8 })
+    })
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(2000)
+    })
+    expect(screen.getByText(/no longer exists/)).toBeTruthy()
+  })
+
   it('says when the session is gone', async () => {
     await open('/sessions/99')
     await screen.findByText(/no longer exists/)

@@ -79,11 +79,18 @@ function useDetail(id: number): Loaded & { retry: () => void } {
       }
     }
     loader.current = { now: () => void load(), soon }
+    // An ended session is in no live data, so its deletion shows only here.
+    const unsubscribe = useFleet.subscribe((state, before) => {
+      if (state.removal !== before.removal && state.removal?.id === id) {
+        soon()
+      }
+    })
     void load()
 
     return () => {
       left = true
       clearTimeout(timer)
+      unsubscribe()
     }
   }, [id])
 

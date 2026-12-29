@@ -14,11 +14,16 @@ interface Fleet {
   machinesVersion: number
   /** How many snapshots have arrived: one for each connection. */
   snapshots: number
+  /**
+   * The latest removal, a new object each time. Subscribers hear of every one,
+   * which a rendered value would not promise for several at once.
+   */
+  removal: { id: number } | null
   apply: (message: WSMessage, receivedAt?: number) => void
   reset: () => void
 }
 
-const empty = { sessions: {}, offset: 0, status: 'connecting' as ConnectionStatus, loaded: false, machinesVersion: 0, snapshots: 0 }
+const empty = { sessions: {}, offset: 0, status: 'connecting' as ConnectionStatus, loaded: false, machinesVersion: 0, snapshots: 0, removal: null }
 
 const without = (sessions: Record<number, Summary>, id: number): Record<number, Summary> => {
   const rest = { ...sessions }
@@ -54,7 +59,7 @@ export const useFleet = create<Fleet>()((set) => ({
           }
         }
         case 'session_removed':
-          return { sessions: without(state.sessions, message.id) }
+          return { sessions: without(state.sessions, message.id), removal: { id: message.id } }
         case 'ping':
           return { offset: forward(state.offset, message.server_time, receivedAt) }
         case 'machines_changed':

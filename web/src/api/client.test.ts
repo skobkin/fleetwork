@@ -66,6 +66,14 @@ describe('api', () => {
     expect(await outcome).toContain('The key may still have been created')
   })
 
+  it.each([
+    ['create', () => api.createMachine('x')],
+    ['replace', () => api.replaceKey(2)]
+  ])('warns that a dropped request to %s a key may have worked', async (_, request) => {
+    vi.stubGlobal('fetch', vi.fn(async () => Promise.reject(new TypeError('failed'))))
+    await expect(request()).rejects.toMatchObject({ status: 0, message: expect.stringContaining('may still have been created') as string })
+  })
+
   it('says when the server cannot be reached', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => Promise.reject(new TypeError('failed'))))
     await expect(api.me()).rejects.toMatchObject({ status: 0, message: 'Cannot reach the server.' })
