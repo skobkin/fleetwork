@@ -93,24 +93,21 @@ func isReport(prompt string) bool {
 	return strings.HasPrefix(prompt, "<task-notification>") || strings.HasPrefix(prompt, `<agent-message from="`)
 }
 
-// runningAgents lists the IDs of the running sub-agents among the background
-// tasks. It is all or nothing: the server ends the agents a list leaves out.
+// runningAgents lists the IDs of the sub-agents among the background tasks that
+// are not over. It is all or nothing: the server ends the agents a list leaves
+// out.
 func runningAgents(raw json.RawMessage) ([]string, bool) {
-	var tasks []struct {
-		ID     json.RawMessage `json:"id"`
-		Type   json.RawMessage `json:"type"`
-		Status string          `json:"status"`
-	}
+	var tasks []task
 	// A null would decode into an empty list.
 	if !bytes.HasPrefix(bytes.TrimSpace(raw), []byte("[")) || json.Unmarshal(raw, &tasks) != nil {
 		return nil, false
 	}
 	var ids []string
 	for _, t := range tasks {
-		var kind, id string
-		if json.Unmarshal(t.Type, &kind) != nil || kind != "subagent" || t.Status != "" && t.Status != "running" {
+		if !t.agent() || !t.running() {
 			continue
 		}
+		var id string
 		if json.Unmarshal(t.ID, &id) != nil || !hookproto.ValidID(id) || len(ids) == hookproto.MaxBackgroundAgents {
 			return nil, false
 		}
@@ -138,18 +135,42 @@ func spawned(raw json.RawMessage) (id string, background bool) {
 	return id, !done
 }
 
-// running counts the background tasks that are still running. Nothing else
-// about them is kept.
-func running(raw json.RawMessage) int {
-	var tasks []struct {
-		Status string `json:"status"`
+// task is what is read of a background task.
+type task struct {
+	ID     json.RawMessage `json:"id"`
+	Type   json.RawMessage `json:"type"`
+	Status string          `json:"status"`
+}
+
+func (t task) agent() bool {
+	var kind string
+
+	return json.Unmarshal(t.Type, &kind) == nil && kind == "subagent"
+}
+
+// running reports whether a task goes on. A sub-agent does unless its status
+// is plainly over: it may be waiting for the user under another one.
+func (t task) running() bool {
+	switch t.Status {
+	case "", "running":
+		return true
+	case "completed", "failed", "killed", "stopped", "cancelled":
+		return false
+	default:
+		return t.agent()
 	}
+}
+
+// running counts the background tasks that go on, the agents among them as
+// runningAgents lists them. Nothing else about them is kept.
+func running(raw json.RawMessage) int {
+	var tasks []task
 	if json.Unmarshal(raw, &tasks) != nil {
 		return 0
 	}
 	n := 0
 	for _, t := range tasks {
-		if t.Status == "" || t.Status == "running" {
+		if t.running() {
 			n++
 		}
 	}

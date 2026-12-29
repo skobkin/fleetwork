@@ -50,3 +50,14 @@ func TestBadgeBulkTicked(t *testing.T) {
 	}})
 	wantBadges(t, r)
 }
+
+// The ticking of the plan before says nothing about the task at hand.
+func TestNoBulkTickedOnAPlanThatIsOver(t *testing.T) {
+	r := in(t, StateWorking)
+	mustSet(t, r, "g", "a", "b", "c")
+	mustUpdate(t, r, ItemUpdate{ID: "p1.1", Status: "done"}, ItemUpdate{ID: "p1.2", Status: "done"},
+		ItemUpdate{ID: "p1.3", Status: "done"})
+	wantBadges(t, r, BadgeBulkTicked)
+	r.apply("UserPromptSubmit")
+	wantBadges(t, r)
+}

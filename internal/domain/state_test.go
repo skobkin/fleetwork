@@ -167,8 +167,9 @@ func TestListedAgentsAreNotCountedTwice(t *testing.T) {
 	r := in(t, StateWorking)
 	r.apply(hookproto.EventSubagentStart, agent("a1"))
 	r.apply(hookproto.EventStop, listed(1, "a1"))
-	r.apply(hookproto.EventSubagentStop, agent("a1"))
-	r.want(StateIdle)
+	if r.s.BackgroundTasks != 0 {
+		t.Errorf("background tasks: %d", r.s.BackgroundTasks)
+	}
 }
 
 func TestStopListAndOrder(t *testing.T) {
@@ -740,4 +741,143 @@ func TestStopKeepsNestedForegroundAgents(t *testing.T) {
 	r.apply(hookproto.EventSubagentStart, agent("child"))
 	r.apply(hookproto.EventStop, listed(0))
 	r.wantRunning()
+}
+
+// A listed agent that ends after the turn is followed by its report: until that
+// turn is over, nothing is finished.
+func TestListedAgentsReportIsAwaited(t *testing.T) {
+	ends := map[string]func(r *rig, id string) []Change{
+		"stop": func(r *rig, id string) []Change {
+			_, c := r.apply(hookproto.EventSubagentStop, agent(id))
+
+			return c
+		},
+		"stop then handback": func(r *rig, id string) []Change {
+			_, a := r.apply(hookproto.EventSubagentStop, agent(id))
+			_, b := r.apply(hookproto.EventPostToolUse, agent(id), tool("SubagentHandback"), use("h"+id))
+
+			return append(a, b...)
+		},
+		"handback": func(r *rig, id string) []Change {
+			_, c := r.apply(hookproto.EventPostToolUse, agent(id), tool("SubagentHandback"), use("h"+id))
+
+			return c
+		},
+		"spawned": func(r *rig, id string) []Change {
+			_, c := r.apply(hookproto.EventPostToolUse, agent("other"), spawned(id, false), use("c"+id))
+
+			return c
+		},
+	}
+	idle := func(changes []Change) []string {
+		var out []string
+		for _, c := range changes {
+			if c.Kind == ChangeState && c.Data["to"] == string(StateIdle) {
+				out = append(out, c.Data["finished"])
+			}
+		}
+
+		return out
+	}
+	for name, end := range ends {
+		t.Run(name, func(t *testing.T) {
+			start := func(ids ...string) *rig {
+				r := in(t, StateWorking)
+				done(t, r)
+				for _, id := range ids {
+					r.apply(hookproto.EventSubagentStart, agent(id))
+				}
+				r.apply(hookproto.EventStop, listed(len(ids), ids...))
+
+				return r
+			}
+			r := start("a1", "a2")
+			if name == "spawned" { // the caller is one of them
+				r = start("a1", "a2", "other")
+			}
+			changes := end(r, "a1")
+			changes = append(changes, end(r, "a2")...)
+			if name == "spawned" {
+				changes = append(changes, end(r, "other")...)
+			}
+			r.wantRunning()
+			r.want(StateWorking)
+			_, c := r.apply(hookproto.EventUserPromptSubmit, report())
+			changes = append(changes, c...)
+			_, c = r.apply(hookproto.EventStop, listed(0))
+			changes = append(changes, c...)
+			if got := idle(changes); !slices.Equal(got, []string{"true"}) {
+				t.Errorf("entries to idle: %q", got)
+			}
+
+			// The report is lost.
+			r = start("a1")
+			if name == "spawned" {
+				r = start("a1", "other")
+			}
+			end(r, "a1")
+			if name == "spawned" {
+				r.apply(hookproto.EventSubagentStop, agent("other"))
+			}
+			r.wait(UnconfirmedAfter)
+			r.sweep()
+			r.want(StateQuiet)
+			if Unconfirmed(r.s) || Finished(r.s) {
+				t.Errorf("lost report: %+v", r.s)
+			}
+		})
+	}
+
+	// A second end of an agent whose report has been handled says nothing.
+	r := in(t, StateWorking)
+	done(t, r)
+	r.apply(hookproto.EventSubagentStart, agent("a1"))
+	r.apply(hookproto.EventStop, listed(1, "a1"))
+	r.apply(hookproto.EventSubagentStop, agent("a1"))
+	r.apply(hookproto.EventUserPromptSubmit, report())
+	r.apply(hookproto.EventStop, listed(0))
+	r.apply(hookproto.EventSubagentStop, agent("a1"))
+	if !Finished(r.s) {
+		t.Errorf("taken back: %+v", r.s)
+	}
+
+	// Its open question closing must not make the session idle either.
+	r = in(t, StateWorking)
+	r.apply(hookproto.EventSubagentStart, agent("a1"))
+	r.apply(hookproto.EventStop, listed(1, "a1"))
+	r.ask("Bash", agent("a1"))
+	r.apply(hookproto.EventSubagentStop, agent("a1"))
+	r.want(StateWorking)
+}
+
+// Once a session has ended, nothing brings "finished" back.
+func TestEndTakesFinishedBack(t *testing.T) {
+	ends := map[string]func(r *rig){
+		"idle end":   func(r *rig) { r.wait(idleEnd).sweep() },
+		"End":        func(r *rig) { End(r.s, r.now) },
+		"SessionEnd": func(r *rig) { r.apply(hookproto.EventSessionEnd) },
+	}
+	reopen := map[string]func(r *rig){
+		"expansion":    func(r *rig) { r.apply(hookproto.EventUserPromptExpansion, command("review", "p1")) },
+		"notification": func(r *rig) { r.apply(hookproto.EventNotification, notification("idle_prompt")) },
+	}
+	for name, end := range ends {
+		for by, again := range reopen {
+			r := in(t, StateWorking)
+			done(t, r)
+			r.apply(hookproto.EventStop)
+			end(r)
+			r.want(StateEnded)
+			if r.s.TurnDone {
+				t.Errorf("%s: still done", name)
+			}
+			// As stored before this rule.
+			r.s.TurnDone = true
+			again(r)
+			r.want(StateIdle)
+			if Finished(r.s) {
+				t.Errorf("%s, %s: finished again", name, by)
+			}
+		}
+	}
 }

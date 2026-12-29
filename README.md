@@ -420,8 +420,8 @@ The client never sends your prompts, tool input or output, or the agent's
 messages.
 
 In the other direction the server can add short texts to the agent's context: an
-instruction to keep a plan, one reminder, and the current plan after a resume or
-compaction. It can also block a stop once per turn while items are still in
+instruction to keep a plan, one reminder, a note with your next prompt after a
+finished plan, and the current plan after a resume or compaction. It can also block a stop once per turn while items are still in
 progress.
 
 ## Token cost

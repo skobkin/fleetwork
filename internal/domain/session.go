@@ -312,6 +312,7 @@ type transition struct {
 	ended   *time.Time
 	changes []Change
 	note    bool // the prompt gets NoteText
+	awaited bool // a background agent ended, and its report is still to come
 }
 
 func begin(s *Session, now time.Time) *transition {
@@ -329,6 +330,9 @@ func (t *transition) commit(source string) []Change {
 	s := t.s
 	if s.State != StateQuiet {
 		s.LostWork = false
+	}
+	if s.State == StateEnded {
+		s.TurnDone = false
 	}
 	switch {
 	case t.created:
@@ -369,7 +373,7 @@ func (t *transition) apply(e hookproto.Event) (block string) {
 	// Any other new event reopens an ended session. The late end of a call that
 	// SessionEnd closed does not get here: see wasCutOff.
 	if s.State == StateEnded {
-		s.State = StateIdle
+		s.State, s.TurnDone = StateIdle, false
 	}
 	// A late session end knows less than what has been applied since.
 	if main && (e.At.IsZero() || !e.At.Before(s.MainClientAt)) {
@@ -396,8 +400,7 @@ func (t *transition) apply(e hookproto.Event) (block string) {
 		// Any tool event shows the agent got its answer to an unnamed question.
 		s.answerUnnamed(e.AgentID)
 		if handsBack(e) {
-			t.endSubagent(e.AgentID, e.At)
-			t.settle()
+			t.finishSubagent(e.AgentID, e.At)
 		} else {
 			t.active(e)
 		}
@@ -412,8 +415,7 @@ func (t *transition) apply(e hookproto.Event) (block string) {
 			s.State = StateWorking
 		}
 	case hookproto.EventSubagentStop:
-		t.endSubagent(e.AgentID, e.At)
-		t.settle()
+		t.finishSubagent(e.AgentID, e.At)
 	case hookproto.EventStop:
 		if main {
 			return t.stop(e)
@@ -453,8 +455,7 @@ func (t *transition) applyStale(e hookproto.Event) {
 	// not add it.
 	case e.AgentID == "" || t.s.State == StateEnded || handsBack(e):
 	case e.Event == hookproto.EventSubagentStop:
-		t.endSubagent(e.AgentID, e.At)
-		t.settle()
+		t.finishSubagent(e.AgentID, e.At)
 	default:
 		t.touchSubagent(e, false)
 	}
@@ -503,8 +504,7 @@ func (t *transition) endSpawned(e hookproto.Event) {
 		return
 	}
 	if a := t.s.subagent(e.SpawnedAgent); a != nil && !a.LastClientAt.After(e.At) {
-		t.endSubagent(e.SpawnedAgent, e.At)
-		t.settle()
+		t.finishSubagent(e.SpawnedAgent, e.At)
 	}
 }
 
@@ -608,10 +608,26 @@ func (s *Session) keptByList(listed map[string]bool, sentAt time.Time) map[strin
 // spawns reports whether a tool starts a sub-agent.
 func spawns(tool string) bool { return tool == "Agent" || tool == "Task" }
 
+// finishSubagent ends a sub-agent whose end was reported. A listed one that
+// ends after the turn sends the main agent a report, which starts a turn: the
+// session stays working for it, and turns quiet if it never comes.
+func (t *transition) finishSubagent(id string, clientAt time.Time) {
+	s := t.s
+	if a := s.subagent(id); a != nil && a.Listed && s.TurnEnded {
+		t.awaited = true
+		// Another end of an agent already over says nothing new.
+		if a.EndedAt == nil {
+			s.TurnDone = false
+		}
+	}
+	t.endSubagent(id, clientAt)
+	t.settle()
+}
+
 // settle makes a session idle once its turn is over and nothing runs any more.
 func (t *transition) settle() {
 	s := t.s
-	if s.State == StateWorking && s.TurnEnded && s.BackgroundTasks == 0 && !s.running() {
+	if !t.awaited && s.State == StateWorking && s.TurnEnded && s.BackgroundTasks == 0 && !s.running() {
 		s.State = StateIdle
 	}
 }

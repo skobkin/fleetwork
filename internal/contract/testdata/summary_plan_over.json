@@ -49,9 +49,7 @@
   "finished": false,
   "planning": false,
   "command": "code-review",
-  "badges": [
-    "bulk_ticked"
-  ],
+  "badges": [],
   "tool": {
     "name": "Bash",
     "started_at": "2026-12-29T11:58:00Z"

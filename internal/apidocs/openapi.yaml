@@ -290,11 +290,11 @@ components:
         pinned: {type: boolean}
         goal: {type: [string, 'null']}
         counts: {$ref: '#/components/schemas/Counts'}
-        items: {type: array, items: {$ref: '#/components/schemas/SummaryItem'}, description: of the current plan, in order}
-        plan_over: {type: boolean, description: a prompt came after the plan was finished; goal, counts and items still describe it}
+        items: {type: array, items: {$ref: '#/components/schemas/SummaryItem'}, description: 'of the current plan, in order'}
+        plan_over: {type: boolean, description: 'a prompt came after the plan was finished; goal, counts and items still describe it'}
         finished: {type: boolean, description: the agent ended its turn with no item open}
         planning: {type: boolean, description: in plan mode}
-        command: {type: string, description: the slash command being worked on, empty when none}
+        command: {type: string, description: 'the slash command being worked on, empty when none'}
         badges: {type: array, items: {type: string, enum: [no_plan, left_in_progress, bulk_ticked]}}
         tool: {oneOf: [{$ref: '#/components/schemas/Tool'}, {type: 'null'}]}
         background_tasks: {type: integer, format: int64}
@@ -452,7 +452,7 @@ components:
         command: {type: string, maxLength: 64, description: 'UserPromptExpansion, the command name'}
         report: {type: boolean, description: the prompt is a background agent's report}
         background_agents: {type: array, maxItems: 64, items: {type: string}}
-        agents_listed: {type: boolean, description: Stop, background_agents is complete}
+        agents_listed: {type: boolean, description: 'Stop, background_agents is complete'}
         spawned_agent: {type: string}
         spawned_background: {type: boolean}
     Reply:

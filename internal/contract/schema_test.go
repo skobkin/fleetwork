@@ -49,6 +49,36 @@ func TestFixturesMatchOpenAPI(t *testing.T) {
 	}
 }
 
+// A comma in an unquoted description of a {...} mapping cuts the text and makes
+// a key without a value of the rest.
+func TestOpenAPIHasNoEmptyKeys(t *testing.T) {
+	data, err := os.ReadFile("../apidocs/openapi.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var doc any
+	if err := yaml.Unmarshal(data, &doc); err != nil {
+		t.Fatal(err)
+	}
+	var walk func(v any, path string)
+	walk = func(v any, path string) {
+		switch v := v.(type) {
+		case schema:
+			for k, item := range v {
+				if item == nil {
+					t.Errorf("%s: %q has no value", path, k)
+				}
+				walk(item, path+"."+k)
+			}
+		case []any:
+			for i, item := range v {
+				walk(item, fmt.Sprintf("%s[%d]", path, i))
+			}
+		}
+	}
+	walk(doc, "openapi")
+}
+
 // merge resolves $ref and allOf into one schema.
 func merge(all map[string]schema, s schema) schema {
 	if ref, ok := s["$ref"].(string); ok {

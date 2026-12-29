@@ -118,7 +118,9 @@ func violation(s *Session, e hookproto.Event) string {
 		return "an open question and waiting must go together"
 	case s.State == StateEnded && (len(s.Tools) > 0 || s.BackgroundTasks > 0 || s.running()):
 		return "an ended session has something in flight"
-	case s.State == StateWorking && s.TurnEnded && s.BackgroundTasks == 0 && !s.running() && len(s.Tools) == 0:
+	case s.State == StateWorking && s.TurnEnded && s.BackgroundTasks == 0 && !s.running() && len(s.Tools) == 0 &&
+		// A listed agent's report is awaited.
+		!slices.ContainsFunc(s.Subagents, func(a Subagent) bool { return a.Listed }):
 		return "working although the turn is over and nothing runs"
 	case s.LostWork && (s.State != StateQuiet || s.running() || len(s.Tools) > 0 || s.BackgroundTasks > 0):
 		return "lost work outside a quiet session with nothing running"

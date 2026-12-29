@@ -102,6 +102,17 @@ func TestBackgroundAgents(t *testing.T) {
 			t.Errorf("%s: %+v", name, got)
 		}
 	}
+	// Only a status that is plainly over leaves an agent out: the server ends
+	// those, and drops their questions.
+	entries := []any{
+		task("w1", "subagent", "waiting_permission"), task("w2", "subagent", ""), task("s1", "shell", "waiting"),
+	}
+	for i, over := range []string{"completed", "failed", "killed", "stopped", "cancelled"} {
+		entries = append(entries, task(fmt.Sprintf("o%d", i), "subagent", over))
+	}
+	if got := built(t, stop(entries)); !got.Listed || !slices.Equal(got.Agents, []string{"w1", "w2"}) || got.Tasks != 2 {
+		t.Errorf("unknown status: %+v", got)
+	}
 	// Missing altogether, as from Codex, and on other events.
 	if got := built(t, map[string]any{"hook_event_name": "Stop"}); got.Listed {
 		t.Error("listed without tasks")

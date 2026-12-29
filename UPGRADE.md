@@ -33,6 +33,9 @@ command may appear only with its first tool call.
 - Agents are reminded and told about a finished plan in plan mode too.
 - A session whose work was given up by a timeout is shown as idle or quiet, not
   finished.
+- A session with a background task that keeps running, such as a dev server,
+  now shows as working for up to 2 hours after its last sign; before, it showed
+  "No signal" after 15 minutes.
 
 ### API changes
 

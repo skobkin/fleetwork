@@ -35,7 +35,8 @@ func Badges(s *Session) []Badge {
 	if (s.State == StateIdle || s.State == StateQuiet) && len(s.inProgress()) > 0 {
 		badges = append(badges, BadgeLeftInProgress)
 	}
-	if bulkTicked(p) {
+	// A plan that is over was not ticked during the task at hand.
+	if !p.Rearmed && bulkTicked(p) {
 		badges = append(badges, BadgeBulkTicked)
 	}
 
