@@ -249,32 +249,39 @@ func TestDoctorNeverPrintsWhatItReads(t *testing.T) {
 	config := filepath.Join("config", "fleetwork", "client.json")
 	type edit struct{ file, old, repl string } // an empty old replaces the whole file
 	cases := map[string][]edit{
-		"claude key":              {{claude, testKey, marker}},
-		"claude default value":    {{claude, testKey, "${FW_T:-" + marker + "}"}},
-		"claude variable name":    {{claude, testKey, "${" + marker + "}"}},
-		"claude other header":     {{claude, header, `"X-Key":"` + marker + `"`}},
-		"claude user info":        {{claude, "http://", "http://u:" + marker + "@"}},
-		"claude query":            {{claude, "/mcp", "/mcp?key=" + marker}},
-		"claude fragment":         {{claude, "/mcp", "/mcp#" + marker}},
-		"claude not a URL":        {{claude, "http://", marker + ":"}},
-		"claude unparsable URL":   {{claude, "http://", "http://" + marker + " %zz"}},
-		"claude server name":      {{claude, `"fleetwork"`, `"` + marker + `"`}},
-		"claude settings type":    {{settings, "", `{"enabledPlugins":"` + marker + `"}`}},
-		"claude settings syntax":  {{settings, "", marker}},
-		"claude wrong type":       {{claude, "", `{"mcpServers":{"` + marker + `":{"url":5}}}`}},
-		"codex token variable":    {{codex, codexHeader, `bearer_token_env_var = "` + marker + `"`}},
-		"codex key":               {{codex, testKey, marker}},
-		"codex variable headers":  {{codex, codexHeader, `env_http_headers = { "Authorization" = "` + marker + `" }`}},
-		"codex user info":         {{codex, "http://", "http://" + marker + "@"}},
-		"codex query":             {{codex, "/mcp", "/mcp?k=" + marker}},
-		"codex server name":       {{codex, "[mcp_servers.fleetwork]", "[mcp_servers." + marker + "]"}},
-		"codex approval":          {{codex, `"approve"`, `"` + marker + `"`}},
-		"client key":              {{config, testKey, marker}},
-		"client URL user info":    {{config, "http://", "http://" + marker + "@"}},
-		"client URL query":        {{config, `"url": "`, `"url": "http://127.0.0.1/?` + marker + `=`}},
-		"client config syntax":    {{config, "", `{"key":"` + marker}},
-		"client config type":      {{config, "", `{"url":5,"key":["` + marker + `"]}`}},
-		"a whole key in the path": {{claude, "/mcp", "/" + testKey}, {codex, "/mcp", "/" + testKey}},
+		"claude key":             {{claude, testKey, marker}},
+		"claude default value":   {{claude, testKey, "${FW_T:-" + marker + "}"}},
+		"claude variable name":   {{claude, testKey, "${" + marker + "}"}},
+		"claude other header":    {{claude, header, `"X-Key":"` + marker + `"`}},
+		"claude user info":       {{claude, "http://", "http://u:" + marker + "@"}},
+		"claude query":           {{claude, "/mcp", "/mcp?key=" + marker}},
+		"claude fragment":        {{claude, "/mcp", "/mcp#" + marker}},
+		"claude not a URL":       {{claude, "http://", marker + ":"}},
+		"claude unparsable URL":  {{claude, "http://", "http://" + marker + " %zz"}},
+		"claude server name":     {{claude, `"fleetwork"`, `"` + marker + `"`}},
+		"claude settings type":   {{settings, "", `{"enabledPlugins":"` + marker + `"}`}},
+		"claude settings syntax": {{settings, "", marker}},
+		"claude wrong type":      {{claude, "", `{"mcpServers":{"` + marker + `":{"url":5}}}`}},
+		"codex token variable":   {{codex, codexHeader, `bearer_token_env_var = "` + marker + `"`}},
+		"codex key":              {{codex, testKey, marker}},
+		"codex variable headers": {{codex, codexHeader, `env_http_headers = { "Authorization" = "` + marker + `" }`}},
+		"codex user info":        {{codex, "http://", "http://" + marker + "@"}},
+		"codex query":            {{codex, "/mcp", "/mcp?k=" + marker}},
+		"codex server name":      {{codex, "[mcp_servers.fleetwork]", "[mcp_servers." + marker + "]"}},
+		"codex approval":         {{codex, `"approve"`, `"` + marker + `"`}},
+		"client key":             {{config, testKey, marker}},
+		"client URL user info":   {{config, "http://", "http://" + marker + "@"}},
+		"client URL query":       {{config, `"url": "`, `"url": "http://127.0.0.1/?` + marker + `=`}},
+		"client config syntax":   {{config, "", `{"key":"` + marker}},
+		"client config type":     {{config, "", `{"url":5,"key":["` + marker + `"]}`}},
+		"codex comments": {
+			{codex, codexHeader, codexHeader + " # " + marker},
+			{codex, `/mcp"`, `/mcp" # ` + marker},
+			{codex, "enabled = true", "enabled = true # " + testKey},
+			{codex, "[mcp_servers.fleetwork]", "[mcp_servers.fleetwork] # " + marker},
+		},
+		"codex key in a comment only": {{codex, codexHeader, "# " + codexHeader + " " + marker}},
+		"a whole key in the path":     {{claude, "/mcp", "/" + testKey}, {codex, "/mcp", "/" + testKey}},
 	}
 	for name, edits := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -298,5 +305,45 @@ func TestDoctorNeverPrintsWhatItReads(t *testing.T) {
 				t.Errorf("printed:\n%s", out)
 			}
 		})
+	}
+}
+
+// Comments are valid TOML anywhere outside a string.
+func TestDoctorReadsCommentedCodexConfig(t *testing.T) {
+	srv := doctorServer(t, "v1.0.0")
+	e := newTestEnv(t, srv.URL)
+	setUp(t, e, srv.URL)
+	write(t, filepath.Join(e.home, ".codex", "config.toml"), `# top
+[plugins."fleetwork@fleetwork"] # the plugin
+enabled = true # note
+
+[hooks.state."fleetwork@fleetwork:hooks/codex.json:stop:0:0"] # trusted
+trusted_hash = "sha256:00"
+
+[mcp_servers.fleetwork] # note
+url = "`+srv.URL+`/mcp" # note "quoted"
+http_headers = { "Authorization" = "Bearer `+testKey+`" } # it's the key
+default_tools_approval_mode = 'approve' # "prompt"
+`)
+	if code, out := doctor(e); code != 0 || strings.Contains(out, "FAIL") {
+		t.Errorf("code %d\n%s", code, out)
+	}
+}
+
+func TestStripComment(t *testing.T) {
+	for in, want := range map[string]string{
+		`a = 1 # c`:                  `a = 1 `,
+		`a = "x#y" # c`:              `a = "x#y" `,
+		`a = 'x#y\' # c`:             `a = 'x#y\' `,
+		`a = "q\"#still" # c`:        `a = "q\"#still" `,
+		`a = "back\\" # c`:           `a = "back\\" `,
+		`h = { "A#" = 'b # c' } # d`: `h = { "A#" = 'b # c' } `,
+		`[t."a#b"] # c`:              `[t."a#b"] `,
+		`# only`:                     ``,
+		`a = "unclosed # c`:          `a = "unclosed # c`,
+	} {
+		if got := stripComment(in); got != want {
+			t.Errorf("%q: got %q, want %q", in, got, want)
+		}
 	}
 }

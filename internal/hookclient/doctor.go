@@ -447,7 +447,7 @@ func readCodexConfig(text string) codexConfig {
 	c := codexConfig{servers: map[string]mcpServer{}}
 	table := ""
 	for line := range strings.Lines(text) {
-		line = strings.TrimSpace(line)
+		line = strings.TrimSpace(stripComment(line))
 		if strings.HasPrefix(line, "[") {
 			table = strings.Trim(line, "[] ")
 			if name, ok := strings.CutPrefix(table, "mcp_servers."); ok && !strings.Contains(name, ".") {
@@ -472,6 +472,26 @@ func readCodexConfig(text string) codexConfig {
 	}
 
 	return c
+}
+
+// stripComment cuts a TOML comment off a line. A # inside a basic or literal
+// string stays.
+func stripComment(line string) string {
+	var quote byte
+	for i := 0; i < len(line); i++ {
+		switch c := line[i]; {
+		case quote == 0 && c == '#':
+			return line[:i]
+		case quote == 0 && (c == '"' || c == '\''):
+			quote = c
+		case c == quote:
+			quote = 0
+		case quote == '"' && c == '\\':
+			i++ // the escaped character cannot close the string
+		}
+	}
+
+	return line
 }
 
 var authorization = regexp.MustCompile(`(?i)[{,]\s*["']?authorization["']?\s*=\s*["']([^"']*)["']`)
