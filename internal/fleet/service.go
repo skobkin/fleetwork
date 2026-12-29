@@ -58,6 +58,9 @@ type Service struct {
 	clock  func() time.Time
 	notify Notifier
 
+	planBytes   *budget
+	newSessions *budget
+
 	mu      sync.Mutex
 	seen    map[int64]view  // open sessions as last reported
 	touched map[int64]touch // by machine
@@ -80,6 +83,7 @@ func New(store *sqlite.Store, cfg Config, clock func() time.Time, notify Notifie
 	return &Service{
 		store: store, cfg: cfg, clock: clock, notify: notify,
 		seen: map[int64]view{}, touched: map[int64]touch{},
+		planBytes: newBudget(planBytesPerDay), newSessions: newBudget(sessionsPerDay),
 	}
 }
 
@@ -98,6 +102,12 @@ func (s *Service) HandleEvent(ctx context.Context, machineID int64, e hookproto.
 	var reply hookproto.Reply
 	err := s.write(ctx, machineID, e.Harness, e.SessionID, true,
 		func(sess *domain.Session, now time.Time) (changes []domain.Change, err error) {
+			// Only the event that registers a session counts as a new one.
+			if sess.StartedAt.IsZero() {
+				if wait, ok := s.newSessions.take(machineID, 1, now); !ok {
+					return nil, SessionBudgetError{RetryAfter: wait}
+				}
+			}
 			reply, changes = domain.ApplyEvent(sess, e, now)
 
 			return changes, nil

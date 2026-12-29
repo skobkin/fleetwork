@@ -19,6 +19,20 @@ const (
 	defaultPage      = 50
 	detailEvents     = 200
 	eventsPerSession = 1000
+	// maxArchivedPlans bounds the earlier plans kept of a session; each may
+	// hold a hundred items.
+	maxArchivedPlans = 20
+)
+
+// Queries of the write path, each served by an index.
+const (
+	countOpenSessions = "SELECT count(*) FROM sessions WHERE machine_id = ? AND state != 'ended'"
+	nextEndSeq        = "UPDATE sessions SET end_seq = (SELECT max(end_seq) + 1 FROM sessions) WHERE id = ?"
+	// The items of a plan go with it.
+	trimPlans = `DELETE FROM plans WHERE session_id = ? AND status = 'archived' AND number <=
+		(SELECT number FROM plans WHERE session_id = ? AND status = 'archived' ORDER BY number DESC LIMIT 1 OFFSET ?)`
+	trimEvents = `DELETE FROM events WHERE session_id = ? AND id <=
+		(SELECT id FROM events WHERE session_id = ? ORDER BY id DESC LIMIT 1 OFFSET ?)`
 )
 
 const sessionColumns = `s.id, s.machine_id, s.harness, s.harness_session_id, s.cwd, s.project, s.branch, s.model,
@@ -108,8 +122,7 @@ func keyStillCurrent(ctx context.Context, stored []byte) bool {
 
 func checkLimit(ctx context.Context, tx *sql.Tx, machineID int64) error {
 	var open int
-	err := tx.QueryRowContext(ctx, "SELECT count(*) FROM sessions WHERE machine_id = ? AND state != ?",
-		machineID, domain.StateEnded).Scan(&open)
+	err := tx.QueryRowContext(ctx, countOpenSessions, machineID).Scan(&open)
 	if err == nil && open >= MaxOpenSessions {
 		err = ErrTooManySessions
 	}
@@ -320,14 +333,18 @@ func save(ctx context.Context, tx *sql.Tx, s *domain.Session, changes []domain.C
 		return err
 	}
 	if s.State == domain.StateEnded && previous != domain.StateEnded {
-		if _, err := tx.ExecContext(ctx,
-			"UPDATE sessions SET end_seq = (SELECT max(end_seq) + 1 FROM sessions) WHERE id = ?", s.ID); err != nil {
+		if _, err := tx.ExecContext(ctx, nextEndSeq, s.ID); err != nil {
 			return err
 		}
 	}
 
 	for _, p := range s.Archived {
 		if err := savePlan(ctx, tx, s.ID, p); err != nil {
+			return err
+		}
+	}
+	if len(s.Archived) > 0 {
+		if _, err := tx.ExecContext(ctx, trimPlans, s.ID, s.ID, maxArchivedPlans); err != nil {
 			return err
 		}
 	}
@@ -401,9 +418,7 @@ func saveEvents(ctx context.Context, tx *sql.Tx, sessionID int64, changes []doma
 		}
 	}
 	// Keep the timeline of a very long session bounded.
-	_, err := tx.ExecContext(ctx, `DELETE FROM events WHERE session_id = ? AND id <=
-		(SELECT id FROM events WHERE session_id = ? ORDER BY id DESC LIMIT 1 OFFSET ?)`,
-		sessionID, sessionID, eventsPerSession)
+	_, err := tx.ExecContext(ctx, trimEvents, sessionID, sessionID, eventsPerSession)
 
 	return err
 }

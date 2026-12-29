@@ -477,3 +477,29 @@ func TestPanicInTool(t *testing.T) {
 		t.Errorf("log: %s", logged.String())
 	}
 }
+
+func TestPlanToolsOverBudget(t *testing.T) {
+	s := newServer(t)
+	id, key := s.machine(t, "one")
+	session := s.connect(t, key)
+	args := func() map[string]any {
+		return stamped(map[string]any{"goal": "g", "items": []any{map[string]any{"text": "a"}}})
+	}
+	if text, isError := call(t, session, "plan_set", args()); isError {
+		t.Fatal(text)
+	}
+	// Leave less than one call's arguments.
+	spent := 0
+	for n := 20_000_000; n > 0; n /= 2 {
+		if s.svc.SpendPlanBytes(id, n) == nil {
+			spent += n
+		}
+	}
+	if spent >= 20_000_000-20 {
+		t.Errorf("the first call's arguments were not counted: %d left to spend", spent)
+	}
+	text, isError := call(t, session, "plan_set", args())
+	if !isError || text != fleet.ErrPlanBudget.Error() {
+		t.Errorf("%v %q", isError, text)
+	}
+}

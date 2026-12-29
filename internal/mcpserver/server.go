@@ -70,8 +70,8 @@ func New(svc *fleet.Service) http.Handler {
 		&mcp.Implementation{Name: "fleetwork", Version: buildinfo.Version},
 		&mcp.ServerOptions{Capabilities: &mcp.ServerCapabilities{Tools: &mcp.ToolCapabilities{}}},
 	)
-	server.AddTool(tool("plan_set", setDescription, setSchema), planTool(svc.SetPlan))
-	server.AddTool(tool("plan_update", updateDescription, updateSchema), planTool(svc.UpdatePlan))
+	server.AddTool(tool("plan_set", setDescription, setSchema), planTool(svc, svc.SetPlan))
+	server.AddTool(tool("plan_update", updateDescription, updateSchema), planTool(svc, svc.UpdatePlan))
 
 	handler := mcp.NewStreamableHTTPHandler(
 		func(*http.Request) *mcp.Server { return server },
@@ -165,7 +165,9 @@ func readStamp(arguments json.RawMessage) (who fleet.Identity, err error) {
 	return who, nil
 }
 
-func planTool[In any](apply func(context.Context, int64, fleet.Identity, In) (string, error)) mcp.ToolHandler {
+func planTool[In any](
+	svc *fleet.Service, apply func(context.Context, int64, fleet.Identity, In) (string, error),
+) mcp.ToolHandler {
 	return func(ctx context.Context, req *mcp.CallToolRequest) (result *mcp.CallToolResult, _ error) {
 		// The SDK runs this in its own goroutine, where a panic would end the
 		// process. The panic's value may quote the arguments: it isn't logged.
@@ -179,6 +181,9 @@ func planTool[In any](apply func(context.Context, int64, fleet.Identity, In) (st
 		machineID, ok := httpapi.MachineFrom(ctx)
 		if !ok {
 			return refusal("a valid machine key is required"), nil
+		}
+		if err := svc.SpendPlanBytes(machineID, len(req.Params.Arguments)); err != nil {
+			return refusal(err.Error()), nil
 		}
 		who, err := readStamp(req.Params.Arguments)
 		if err != nil {

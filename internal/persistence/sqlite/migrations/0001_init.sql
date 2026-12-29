@@ -43,6 +43,8 @@ CREATE TABLE sessions (
 );
 CREATE INDEX sessions_state ON sessions (state, ended_at);
 CREATE INDEX sessions_history ON sessions (end_seq);
+-- Counting a machine's open sessions must not read its history.
+CREATE INDEX sessions_open ON sessions (machine_id) WHERE state != 'ended';
 
 CREATE TABLE plans (
     session_id   INTEGER NOT NULL REFERENCES sessions (id) ON DELETE CASCADE,

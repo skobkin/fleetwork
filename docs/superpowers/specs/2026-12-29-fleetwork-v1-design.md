@@ -171,6 +171,10 @@ Only `Bearer` is accepted. It is what the MCP specification uses; `token` is a G
 - Stored as SHA-256 with a lookup prefix. Argon2 is for guessable passwords; on random keys it would only slow every hook event.
 - The server looks keys up on every request without caching, so revocation is immediate, even from the command line.
 - Machine keys work only on `/mcp` and `/hooks`; UI cookies work only on `/api`. Size and rate limits apply per key.
+- One key must not be able to fill the disk:
+  - A session keeps its 20 newest archived plans and 1,000 newest timeline events; older ones are deleted, plans with their items.
+  - A key gets 20 MB of plan tool arguments and 1,000 new sessions a day, as token buckets in memory: a full day's amount at once, refilled over a day, and full again after a restart. Over budget, the plan tools say so in one sentence, and an event that would register a session gets 429 with `Retry-After`. Existing sessions keep reporting.
+  - What remains, measured: about 2.4 MB for a session filled with hostile hook events and about 8 bytes stored per byte of plan arguments, so about 2.6 GB a day per key, kept for the retention time.
 - Session IDs must match a strict character set, and paths must be absolute without control characters. The resume command is also shell-quoted, since you paste it into a terminal.
 
 ## Stack and practices

@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -172,4 +173,24 @@ func TestFailures(t *testing.T) {
 			t.Errorf("log: %s", log.String())
 		}
 	})
+}
+
+func TestSessionBudgetAnswers429(t *testing.T) {
+	s := newServer(t)
+	end := func(id string) string {
+		return event(hookproto.EventSessionEnd, func(e *hookproto.Event) { e.SessionID = id })
+	}
+	for i := range 1000 {
+		if w := s.post(t, end(strconv.Itoa(i))); w.Code != http.StatusOK {
+			t.Fatalf("session %d: %d", i, w.Code)
+		}
+	}
+	w := s.post(t, end("late"))
+	// A new token every 86.4 s, rounded up.
+	if w.Code != http.StatusTooManyRequests || w.Header().Get("Retry-After") != "87" {
+		t.Errorf("%d %q %s", w.Code, w.Header().Get("Retry-After"), w.Body)
+	}
+	if w := s.post(t, end("1")); w.Code != http.StatusOK {
+		t.Errorf("a known session: %d", w.Code)
+	}
 }
