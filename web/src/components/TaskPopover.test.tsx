@@ -23,7 +23,15 @@ const wait = async (ms: number): Promise<void> => {
     await vi.advanceTimersByTimeAsync(ms)
   })
 }
-const enter = (el: HTMLElement, pointerType = 'mouse') => fireEvent.pointerEnter(el, { pointerType })
+/** Where the mouse last moved to, on a screen that no test leaves. */
+let screenX = 0
+const move = (el: Element, pointerType = 'mouse', x = ++screenX) =>
+  fireEvent.pointerMove(el, { pointerType, screenX: x, screenY: 0 })
+/** A mouse that moves onto an element: the browser says it entered, then that it moved. */
+const enter = (el: HTMLElement, pointerType = 'mouse') => {
+  fireEvent.pointerEnter(el, { pointerType })
+  move(el, pointerType)
+}
 const leave = (el: HTMLElement, pointerType = 'mouse') => fireEvent.pointerLeave(el, { pointerType })
 const click = (el: HTMLElement, pointerType = 'mouse') => {
   fireEvent.pointerDown(el, { pointerType })
@@ -206,8 +214,6 @@ describe('TaskPopover', () => {
         </section>
       )
   }
-  const move = (el: Element, pointerType = 'mouse') => fireEvent.pointerMove(el, { pointerType })
-
   it('closes a hovered popup when the pointer moves away, even after its card moved', async () => {
     const remount = movable()
     enter(wrapper())
@@ -296,6 +302,50 @@ describe('TaskPopover', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Close' }))
     click(button(), 'touch')
     expect(scroller().scrollTop).toBe(0)
+  })
+
+  it('opens nothing under a resting mouse, until it moves', async () => {
+    show()
+    move(document.body, 'mouse', 500)
+    // A card that slides under the pointer: entered, but nothing moved.
+    fireEvent.pointerEnter(wrapper(), { pointerType: 'mouse', screenX: 500, screenY: 0 })
+    move(wrapper(), 'mouse', 500)
+    await wait(500)
+    expect(popup()).toBeNull()
+    move(wrapper())
+    await wait(100)
+    // Further moves don't put the opening off.
+    move(wrapper())
+    await wait(60)
+    expect(popup()).not.toBeNull()
+  })
+
+  it('does not open again on moves after Esc, only after leaving', async () => {
+    show()
+    enter(wrapper())
+    await wait(200)
+    fireEvent.keyDown(document.body, { key: 'Escape' })
+    move(wrapper())
+    await wait(500)
+    expect(popup()).toBeNull()
+    leave(wrapper())
+    enter(wrapper())
+    await wait(200)
+    expect(popup()).not.toBeNull()
+  })
+
+  it('does not replace a popup opened by focus with a hovered one', async () => {
+    render(
+      <>
+        <TaskPopover session={one({ id: 1 })} now={now} />
+        <TaskPopover session={one({ id: 2 })} now={now} />
+      </>
+    )
+    const [a, b] = screen.getAllByRole('button')
+    keyboardFocus(a!)
+    enter(b!.parentElement!)
+    await wait(500)
+    expect([a!.getAttribute('aria-expanded'), b!.getAttribute('aria-expanded')]).toEqual(['true', 'false'])
   })
 
   it('counts the time of an ended session up to its end', () => {

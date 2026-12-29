@@ -348,6 +348,17 @@ describe('focus and ends on the overview', () => {
     await waitFor(() => expect(document.activeElement).toBe(target()))
   })
 
+  it('leaves the focus to the login page when signing out closes a sheet', async () => {
+    replies['POST /api/v1/logout'] = () => [204, null]
+    await open('/', [recent()])
+    await sheet()
+    fireEvent.click(screen.getByRole('button', { name: 'Sign out' }))
+    const password = await screen.findByLabelText('Password')
+    await act(() => Promise.resolve())
+    // The page's own autofocus, which jsdom lacks, must find nothing focused.
+    expect([document.body, password]).toContain(document.activeElement)
+  })
+
   it.each([
     ['its counter', () => screen.getByRole('button', { name: /Quiet/ })],
     ['"Clear filters"', () => screen.getByRole('button', { name: 'Clear filters' })]

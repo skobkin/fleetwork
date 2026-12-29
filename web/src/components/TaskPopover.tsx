@@ -56,12 +56,25 @@ function count(id: number, change: number): void {
 /** A sheet that goes with its button takes the focus along: put it back on the page. */
 function refocus(id: number): void {
   const link = document.querySelector<HTMLElement>(`.strip h3 a[href="/sessions/${id}"]`)
-  const heading = document.querySelector<HTMLElement>('main h1')
+  // Only the signed-in shell: the login page puts the focus where it wants it.
+  const heading = document.querySelector<HTMLElement>('#content h1')
   if (!link && heading) {
     heading.tabIndex = -1
   }
   ;(link ?? heading)?.focus()
 }
+
+// Where the mouse last moved to. A page that shifts under a resting mouse makes
+// it enter and leave elements, but its place on the screen stays.
+let mouseAt = ''
+
+const placeOf = (e: PointerEvent): string => `${e.screenX} ${e.screenY}`
+
+document.addEventListener('pointermove', (e) => {
+  if (e.pointerType === 'mouse') {
+    mouseAt = placeOf(e)
+  }
+})
 
 function closeSoon(id: number): void {
   closing ??= setTimeout(() => {
@@ -146,6 +159,8 @@ function Progress({ session: s, now }: { session: Summary; now: number }) {
   // What the last press was made with: not every browser says so on a click.
   const pointer = useRef('')
   const returning = useRef(false)
+  // One opening for each visit of the mouse, so that Esc and clicks hold.
+  const armed = useRef(true)
   // Closed on purpose while focused: stays so until the button loses the focus.
   const dismissed = useRef(false)
   const scroller = useRef<HTMLDivElement>(null)
@@ -275,6 +290,8 @@ function Progress({ session: s, now }: { session: Summary; now: number }) {
   }, [as])
 
   const click = (e: MouseEvent): void => {
+    clearTimeout(timer.current)
+    armed.current = false
     // A key clicks with no pointer and no count.
     const type = (e as PointerEvent).pointerType || (e.detail ? pointer.current : '')
     if (open?.pinned) {
@@ -289,19 +306,35 @@ function Progress({ session: s, now }: { session: Summary; now: number }) {
       return
     }
     clearTimeout(timer.current)
+    armed.current = true
     if (open) {
       stay()
     }
-    // Passing over another bar must not replace a pinned list.
-    if (!open && !useOpen.getState().open?.pinned) {
-      timer.current = setTimeout(() => show({ as: 'popup', pinned: false, by: 'hover' }), openAfter)
+  }
+  // Opening waits for a real move: a card that slides under a resting mouse
+  // must open nothing.
+  const move = (e: PointerEvent): void => {
+    if (e.pointerType !== 'mouse' || !armed.current || placeOf(e) === mouseAt) {
+      return
     }
+    armed.current = false
+    if (open) {
+      return
+    }
+    timer.current = setTimeout(() => {
+      // Passing over another bar must not replace a list that was asked for.
+      const other = useOpen.getState().open
+      if (!other?.pinned && other?.by !== 'focus') {
+        show({ as: 'popup', pinned: false, by: 'hover' })
+      }
+    }, openAfter)
   }
   const leave = (e: PointerEvent): void => {
     if (e.pointerType !== 'mouse') {
       return
     }
     clearTimeout(timer.current)
+    armed.current = true
     // Also when the pointer leaves the window, which no move tells.
     if (hovered) {
       closeSoon(id)
@@ -320,7 +353,7 @@ function Progress({ session: s, now }: { session: Summary; now: number }) {
   const list = <TaskList session={s} now={now} />
 
   return (
-    <div class="popover" ref={wrapper} onPointerEnter={enter} onPointerLeave={leave}>
+    <div class="popover" ref={wrapper} onPointerEnter={enter} onPointerMove={move} onPointerLeave={leave}>
       <button
         type="button"
         class="progress-button"
