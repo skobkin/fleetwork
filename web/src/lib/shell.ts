@@ -9,8 +9,11 @@ const sessionID = /^[A-Za-z0-9._:][A-Za-z0-9._:-]{0,127}$/
 // eslint-disable-next-line no-control-regex
 const unsafe = /[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/
 
+// Fish, unlike sh, reads a backslash inside single quotes as an escape. So
+// quotes and backslashes are both written outside them, in double quotes, which
+// sh and fish read alike.
 export function shellQuote(value: string): string {
-  return `'${value.replaceAll("'", "'\\''")}'`
+  return `'${value.replace(/['\\]/g, (c) => (c === "'" ? `'"'"'` : `'"\\\\"'`))}'`
 }
 
 /** The command that resumes a session, or null if none can be given safely. */

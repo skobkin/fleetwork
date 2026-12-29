@@ -18,6 +18,8 @@ describe('resumeCommand', () => {
     '/tmp/with space',
     "/tmp/it's",
     "/tmp/'; echo injected; '",
+    "/tmp/\\'; echo injected; #",
+    '/tmp/back\\slash\\',
     '/tmp/$(echo injected)`echo injected`',
     '/tmp/two\nlines',
     '-dash',
@@ -25,6 +27,11 @@ describe('resumeCommand', () => {
   ])('gives the shell exactly %j', (cwd) => {
     const out = execFileSync('sh', ['-c', `printf %s ${shellQuote(cwd)}`], { encoding: 'utf8' })
     expect(out).toBe(cwd)
+  })
+
+  it('writes quotes and backslashes so that fish reads them like sh', () => {
+    expect(shellQuote("it's")).toBe(`'it'"'"'s'`)
+    expect(shellQuote('a\\b')).toBe(`'a'"\\\\"'b'`)
   })
 
   it('keeps a directory that starts with a dash from being read as an option', () => {
