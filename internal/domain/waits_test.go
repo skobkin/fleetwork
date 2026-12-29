@@ -210,3 +210,26 @@ func TestSubagentQuestionOutlivesStop(t *testing.T) {
 		t.Errorf("waits left: %+v", r.s.Waits)
 	}
 }
+
+// A sub-agent that waits for the user is silent for as long as the user is away,
+// so its question lasts as long as one of the main agent.
+func TestSubagentQuestionOutlivesItsTimeouts(t *testing.T) {
+	for name, withTool := range map[string]bool{"tool in flight": true, "start lost": false} {
+		t.Run(name, func(t *testing.T) {
+			r := in(t, StateWorking)
+			r.apply(hookproto.EventSubagentStart, agent("a1"))
+			if withTool {
+				r.pre("Bash", "s1", agent("a1"))
+			}
+			r.ask("Bash", agent("a1"))
+			for range 23 {
+				r.wait(time.Hour)
+				r.sweep()
+				r.want(StateWaiting)
+			}
+			r.wait(time.Hour)
+			r.sweep()
+			r.want(StateEnded)
+		})
+	}
+}

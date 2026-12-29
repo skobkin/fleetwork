@@ -649,8 +649,12 @@ func Sweep(s *Session, now time.Time, idleEnd time.Duration) []Change {
 	expired := false
 	for _, a := range s.Subagents {
 		limit := SubagentTimeout
-		// A long build is not a lost sub-agent.
-		if slices.ContainsFunc(s.Tools, func(tool ToolInFlight) bool { return tool.AgentID == a.ID }) {
+		switch {
+		case slices.ContainsFunc(s.Waits, func(w Wait) bool { return w.AgentID == a.ID }):
+			// It is silent because the user has not answered yet.
+			limit = WaitingEndAfter
+		case slices.ContainsFunc(s.Tools, func(tool ToolInFlight) bool { return tool.AgentID == a.ID }):
+			// A long build is not a lost sub-agent.
 			limit = LongRunningLimit
 		}
 		if a.EndedAt == nil && now.Sub(a.LastEventAt) >= limit {
