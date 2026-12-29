@@ -102,7 +102,7 @@ function Shell() {
         <label>
           <span class="visually-hidden">Theme</span>
           <select value={theme} onChange={(e) => set({ theme: e.currentTarget.value as Theme })}>
-            <option value="auto">System theme</option>
+            <option value="auto">System</option>
             <option value="dark">Dark</option>
             <option value="light">Light</option>
           </select>
