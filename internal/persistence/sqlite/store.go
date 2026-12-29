@@ -56,6 +56,8 @@ const (
 type Store struct {
 	write *sql.DB
 	read  *sql.DB
+	path  string
+	file  os.FileInfo // the file as opened, to notice its removal
 }
 
 // Open opens the database at path, creating and migrating it as needed.
@@ -80,8 +82,14 @@ func Open(ctx context.Context, path string) (*Store, error) {
 		return nil, fmt.Errorf("open database: %w", err)
 	}
 	read.SetMaxOpenConns(readers)
+	file, err := os.Stat(path)
+	if err != nil {
+		_ = errors.Join(read.Close(), write.Close())
 
-	return &Store{write: write, read: read}, nil
+		return nil, fmt.Errorf("find database file: %w", err)
+	}
+
+	return &Store{write: write, read: read, path: path, file: file}, nil
 }
 
 // prepare creates the file with a private mode: it holds key hashes.
@@ -98,13 +106,24 @@ func prepare(path string) error {
 }
 
 func dsn(path string, immediate bool) string {
-	q := url.Values{"_pragma": {busyTimeout, "journal_mode(WAL)", "foreign_keys(1)", "synchronous(NORMAL)"}}
+	params := ""
 	if immediate {
 		// Take the write lock at BEGIN, so a transaction never has to upgrade.
-		q.Set("_txlock", "immediate")
+		params = "_txlock=immediate"
 	}
 
-	return "file:" + (&url.URL{Path: path}).EscapedPath() + "?" + q.Encode()
+	return dsnOf(path, params, busyTimeout, "journal_mode(WAL)", "foreign_keys(1)", "synchronous(NORMAL)")
+}
+
+// dsnOf is the address of the file with query parameters and pragmas, which run
+// in the order given.
+func dsnOf(path, params string, pragmas ...string) string {
+	q := url.Values{"_pragma": pragmas}.Encode()
+	if params != "" {
+		q += "&" + params
+	}
+
+	return "file:" + (&url.URL{Path: path}).EscapedPath() + "?" + q
 }
 
 // Close closes the database.

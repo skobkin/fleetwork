@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"go.yaml.in/yaml/v3"
 )
@@ -238,5 +239,22 @@ func TestHealthCheck(t *testing.T) {
 	if w.Code != http.StatusServiceUnavailable || w.Header().Get("Content-Type") != "application/problem+json" ||
 		strings.Contains(w.Body.String(), "secret") {
 		t.Errorf("unhealthy: %d %v %q", w.Code, w.Header(), w.Body)
+	}
+}
+
+func TestHealthCheckIsBounded(t *testing.T) {
+	var left time.Duration
+	d := full()
+	d.Healthy = func(ctx context.Context) error {
+		if deadline, ok := ctx.Deadline(); ok {
+			left = time.Until(deadline)
+		}
+
+		return nil
+	}
+	do(NewRouter(d), "GET", "/healthz", "")
+	// The image's health check gives up after 5 s.
+	if left <= 0 || left > 3*time.Second {
+		t.Errorf("limit %v", left)
 	}
 }

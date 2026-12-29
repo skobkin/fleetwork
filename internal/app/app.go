@@ -44,8 +44,10 @@ type App struct {
 	sessions *fleet.Service
 	handler  http.Handler
 	requests gate
+	health   *health
 
-	drainTimeout, cleanupEvery time.Duration
+	drainTimeout, closeTimeout, cleanupEvery time.Duration
+	closeStore                               func() error
 
 	background sync.WaitGroup
 	cancel     context.CancelFunc // of the background work; set by Start
@@ -60,7 +62,10 @@ func New(ctx context.Context, cfg config.Config, clock func() time.Time) (*App, 
 	if err != nil {
 		return nil, databaseError(err)
 	}
-	a := &App{store: store, drainTimeout: drainTimeout, cleanupEvery: cleanupEvery}
+	a := &App{
+		store: store, closeStore: store.Close, health: &health{probe: store.Ping, clock: clock},
+		drainTimeout: drainTimeout, closeTimeout: closeTimeout, cleanupEvery: cleanupEvery,
+	}
 	if err := a.assemble(ctx, cfg, clock); err != nil {
 		return nil, errors.Join(err, store.Close())
 	}
@@ -110,7 +115,7 @@ func (a *App) assemble(ctx context.Context, cfg config.Config, clock func() time
 		MCP:      mcpserver.New(a.sessions),
 		Docs:     apidocs.Handler(),
 		Frontend: frontend.Handler(),
-		Healthy:  a.store.Ping,
+		Healthy:  a.health.check,
 	}))
 
 	return nil
@@ -158,15 +163,21 @@ func guard(ctx context.Context, what string, task func(context.Context) error) {
 	}
 }
 
-// Serve runs the server on l until ctx is cancelled and then closes it.
-func (a *App) Serve(ctx context.Context, l net.Listener) error {
-	srv := &http.Server{
-		Handler:           a.handler,
+// newHTTPServer sets the timeouts that keep a slow client from holding a
+// connection for ever.
+func newHTTPServer(h http.Handler) *http.Server {
+	return &http.Server{
+		Handler:           h,
 		ReadHeaderTimeout: 10 * time.Second,
 		ReadTimeout:       30 * time.Second,
 		WriteTimeout:      60 * time.Second,
 		IdleTimeout:       2 * time.Minute,
 	}
+}
+
+// Serve runs the server on l until ctx is cancelled and then closes it.
+func (a *App) Serve(ctx context.Context, l net.Listener) error {
+	srv := newHTTPServer(a.handler)
 	a.Start(ctx)
 	served := make(chan error, 1)
 	go func() { served <- srv.Serve(l) }()
@@ -192,7 +203,7 @@ func (a *App) Serve(ctx context.Context, l net.Listener) error {
 // stop a listener: Serve does that first. It may be called again.
 func (a *App) Close() error {
 	a.close.Do(func() {
-		ctx, cancel := context.WithTimeout(context.Background(), closeTimeout)
+		ctx, cancel := context.WithTimeout(context.Background(), a.closeTimeout)
 		defer cancel()
 		a.requests.stop()
 		// Before the login: a socket that sees it end first tells the browser
@@ -206,7 +217,7 @@ func (a *App) Close() error {
 			a.cancel()
 		}
 		a.background.Wait()
-		a.closeErr = a.store.Close()
+		a.closeErr = a.closeStore()
 	})
 
 	return a.closeErr

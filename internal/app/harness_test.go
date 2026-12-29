@@ -62,9 +62,9 @@ func phc(pw string) string {
 
 func dbPath(t *testing.T) string { return filepath.Join(t.TempDir(), "data", "fleetwork.db") }
 
-func loadConfig(t *testing.T, url, db, pw string) config.Config {
+func loadConfig(t *testing.T, url, db, pw string, env ...string) config.Config {
 	t.Helper()
-	cfg, err := config.Load([]string{"FW_PUBLIC_URL=" + url, "FW_PASSWORD_HASH=" + phc(pw), "FW_DB_PATH=" + db})
+	cfg, err := config.Load(append(env, "FW_PUBLIC_URL="+url, "FW_PASSWORD_HASH="+phc(pw), "FW_DB_PATH="+db))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -91,6 +91,7 @@ type options struct {
 	db       string
 	password string
 	clock    *fakeClock
+	env      []string       // further settings
 	prepare  func(*app.App) // runs before serving
 }
 
@@ -111,7 +112,7 @@ func start(t *testing.T, o options) *server {
 		t.Fatal(err)
 	}
 	url := "http://" + l.Addr().String()
-	a, err := app.New(t.Context(), loadConfig(t, url, o.db, o.password), o.clock.Now)
+	a, err := app.New(t.Context(), loadConfig(t, url, o.db, o.password, o.env...), o.clock.Now)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -394,6 +395,4 @@ func await(t *testing.T, conn *websocket.Conn, what string, match func(contract.
 	}
 }
 
-func ofType(kind string) func(contract.WSMessage) bool {
-	return func(m contract.WSMessage) bool { return m.Type == kind }
-}
+func isSnapshot(m contract.WSMessage) bool { return m.Type == contract.TypeSnapshot }

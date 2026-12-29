@@ -3,12 +3,15 @@ package app_test
 import (
 	"bufio"
 	"bytes"
+	"errors"
 	"fmt"
 	"io"
 	"net"
 	"net/http"
+	"os"
 	"runtime"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -16,7 +19,6 @@ import (
 
 	"fleetwork/internal/api/ws"
 	"fleetwork/internal/app"
-	"fleetwork/internal/contract"
 )
 
 // request is one whose body is still to come.
@@ -90,7 +92,7 @@ func TestShutdownFinishesRequests(t *testing.T) {
 	s.login()
 	m := s.createMachine("laptop")
 	conn := s.dial()
-	await(t, conn, "the snapshot", ofType(contract.TypeSnapshot))
+	await(t, conn, "the snapshot", isSnapshot)
 	running := s.startRequest(m.Key)
 
 	s.stop()
@@ -127,11 +129,25 @@ func TestShutdownFinishesRequests(t *testing.T) {
 
 func TestShutdownCutsOffStuckRequests(t *testing.T) {
 	before := runtime.NumGoroutine()
-	s := start(t, options{prepare: func(a *app.App) { app.SetDrainTimeout(a, 50*time.Millisecond) }})
+	var handling atomic.Int32
+	s := start(t, options{prepare: func(a *app.App) {
+		app.SetDrainTimeout(a, 50*time.Millisecond)
+		app.BeforeStoreClose(a, func() { handling.Store(int32(inStacks("ingest.New."))) })
+	}})
 	s.login()
 	m := s.createMachine("laptop")
 	stuck := s.startRequest(m.Key)
+	if inStacks("ingest.New.") == 0 {
+		t.Fatal("the request is not being handled")
+	}
 	s.shutdown() // fails the test if it waits for the body
+	if n := handling.Load(); n != 0 {
+		t.Errorf("the database was closed with %d requests running", n)
+	}
+	// Cut off: the server has closed the connection.
+	if _, err := io.ReadAll(stuck.reader); err != nil && errors.Is(err, os.ErrDeadlineExceeded) {
+		t.Error("the connection is still open")
+	}
 	_ = stuck.conn.Close()
 	s.transport.CloseIdleConnections()
 	noGoroutinesBeyond(t, before)

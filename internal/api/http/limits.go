@@ -1,6 +1,9 @@
 package httpapi
 
-import "net/http"
+import (
+	"net/http"
+	"time"
+)
 
 // Limits on requests. The rate applies per machine key and is enforced by the
 // machine authentication.
@@ -9,6 +12,10 @@ const (
 	RatePerSecond = 20
 	RateBurst     = 100
 )
+
+// HealthTimeout bounds the health check. It is below the 5 s that the image's
+// own check waits.
+const HealthTimeout = 3 * time.Second
 
 // limitBody refuses a request that announces a too large body and cuts off one
 // that turns out too large.

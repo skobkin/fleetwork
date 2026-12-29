@@ -5,10 +5,8 @@ package httpapi
 import (
 	"context"
 	"io"
-	"log/slog"
 	"net/http"
 	"strings"
-	"time"
 )
 
 // Deps are the handlers and authentication of the routes. A nil handler answers
@@ -126,17 +124,13 @@ func orNotImplemented(h http.Handler) http.Handler {
 	})
 }
 
-// healthTimeout bounds the health check, which waits for the database.
-const healthTimeout = 5 * time.Second
-
 // healthz needs no login, so its answer tells nothing about a failure.
 func healthz(healthy func(context.Context) error) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if healthy != nil {
-			ctx, cancel := context.WithTimeout(r.Context(), healthTimeout)
+			ctx, cancel := context.WithTimeout(r.Context(), HealthTimeout)
 			defer cancel()
 			if err := healthy(ctx); err != nil {
-				slog.ErrorContext(ctx, "health check failed", "error", err)
 				WriteProblem(w, http.StatusServiceUnavailable, "the database is not available")
 
 				return

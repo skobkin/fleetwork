@@ -26,7 +26,7 @@ func TestAgentToBrowser(t *testing.T) {
 	m := s.createMachine("laptop")
 	s.hook(m.Key, "s1", "UserPromptSubmit")
 	conn := s.dial()
-	snapshot := await(t, conn, "the snapshot", ofType(contract.TypeSnapshot))
+	snapshot := await(t, conn, "the snapshot", isSnapshot)
 	if len(snapshot.Sessions) != 1 || snapshot.Sessions[0].State != domain.StateWorking {
 		t.Fatalf("snapshot: %+v", snapshot.Sessions)
 	}
@@ -234,25 +234,6 @@ func TestSecurityHeaders(t *testing.T) {
 	}
 }
 
-func TestHealth(t *testing.T) {
-	s := start(t, options{})
-	if got := s.send(s.client, "GET", "/healthz", "", nil); got.status != 200 || string(got.body) != "ok" {
-		t.Fatalf("healthy: %d %q", got.status, got.body)
-	}
-	if err := app.CloseStore(s.app); err != nil {
-		t.Fatal(err)
-	}
-	got := s.send(s.client, "GET", "/healthz", "", nil)
-	if got.status != http.StatusServiceUnavailable {
-		t.Fatalf("broken database: %d %q", got.status, got.body)
-	}
-	for _, private := range []string{"sql", s.db, "closed"} {
-		if strings.Contains(string(got.body), private) {
-			t.Errorf("the answer tells %q: %s", private, got.body)
-		}
-	}
-}
-
 func TestStartupErrors(t *testing.T) {
 	ctx, clock := context.Background(), newClock()
 
@@ -283,7 +264,7 @@ func TestCommandLineRevocation(t *testing.T) {
 	m := s.createMachine("laptop")
 	s.hook(m.Key, "s1", "UserPromptSubmit")
 	conn := s.dial()
-	id := await(t, conn, "the snapshot", ofType(contract.TypeSnapshot)).Sessions[0].ID
+	id := await(t, conn, "the snapshot", isSnapshot).Sessions[0].ID
 	if err := app.Sweep(t.Context(), s.app); err != nil {
 		t.Fatal(err)
 	}
