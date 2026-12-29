@@ -1029,6 +1029,13 @@ pre {
   margin: 0.25rem 0 0.75rem;
 }
 
+/* The logo leads home and takes no more room than the picture. */
+header .home {
+  display: block;
+  flex: none;
+  border-radius: 6px;
+}
+
 .actions p {
   flex-basis: 100%;
 }
@@ -1253,7 +1260,7 @@ pre {
     row-gap: 0;
   }
 
-  header .logo {
+  header .home {
     grid-area: 1 / 1;
     align-self: end;
   }

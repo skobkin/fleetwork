@@ -147,6 +147,7 @@ One plugin (`plugin/`) for both harnesses with the hooks and a short skill. Hook
 - **History:** ended sessions, deleted after `FW_RETENTION_DAYS` (default 30).
 - **Machines:** add a machine, replace or revoke its key, or delete it; shows last use and client version. See below.
 - **Deleting a machine** removes its row and, by cascade, its key, sessions and history, after a confirmation. Writes and sweeps under way count as revoked. Open pages drop the sessions at once.
+- **Logo:** in the header it leads to the overview.
 - **Live updates:** WebSocket sends a snapshot, then changes; reconnects with backoff and shows connection status.
 - Agent text is always rendered as plain text.
 

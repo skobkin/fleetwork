@@ -6,6 +6,7 @@ interface Props {
   href: string
   class?: string
   current?: boolean
+  'aria-label'?: string
   children: ComponentChildren
 }
 

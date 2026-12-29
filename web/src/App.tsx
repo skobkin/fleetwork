@@ -90,7 +90,9 @@ function Shell() {
         Skip to content
       </a>
       <header>
-        <Logo />
+        <Link href="/" class="home" aria-label="Fleetwork, overview">
+          <Logo />
+        </Link>
         <nav>
           {tab('/', 'Overview')}
           {tab('/history', 'History')}

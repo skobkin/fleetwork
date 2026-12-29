@@ -765,6 +765,24 @@ describe('history', () => {
   })
 })
 
+describe('header', () => {
+  it('has a logo that leads to the overview', async () => {
+    await open('/history')
+    const logo = within(screen.getByRole('banner')).getByRole('link', { name: 'Fleetwork, overview' })
+    expect(logo.getAttribute('href')).toBe('/')
+    expect(logo.hasAttribute('aria-current')).toBe(false)
+    fireEvent.click(logo)
+    expect(window.location.pathname).toBe('/')
+  })
+
+  it('has a plain logo on the login page', async () => {
+    replies['GET /api/v1/me'] = () => [401, {}]
+    render(<App />)
+    await screen.findByLabelText('Password')
+    expect(screen.queryByRole('link')).toBeNull()
+  })
+})
+
 describe('machines', () => {
   it('shows the new key with setup commands, until the page is left', async () => {
     await open('/machines')
