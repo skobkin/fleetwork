@@ -639,6 +639,7 @@ func Sweep(s *Session, now time.Time, idleEnd time.Duration) []Change {
 	if s.State == StateEnded {
 		return nil
 	}
+	s.notAfter(now)
 	t := begin(s, now)
 	s.Tools = slices.DeleteFunc(s.Tools, func(tool ToolInFlight) bool { return now.Sub(tool.StartedAt) >= LongRunningLimit })
 	expired := false
@@ -670,6 +671,25 @@ func Sweep(s *Session, now time.Time, idleEnd time.Duration) []Change {
 	}
 
 	return t.commit("")
+}
+
+// notAfter moves the times that timeouts are measured from back to now. They
+// are in the future after the server's clock has been set back, and nothing
+// would time out until it caught up.
+func (s *Session) notAfter(now time.Time) {
+	limit := func(t *time.Time) {
+		if t.After(now) {
+			*t = now
+		}
+	}
+	limit(&s.StateSince)
+	limit(&s.LastEventAt)
+	for i := range s.Tools {
+		limit(&s.Tools[i].StartedAt)
+	}
+	for i := range s.Subagents {
+		limit(&s.Subagents[i].LastEventAt)
+	}
 }
 
 // End closes a session at once, as when its machine's key is revoked.
