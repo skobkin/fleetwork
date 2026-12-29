@@ -481,14 +481,16 @@ func isPlanTool(name string) bool {
 // identify takes over what the main agent's event says about the session. The
 // directory is the one the session was started or resumed in: resuming it means
 // going back there, and the agent may since have moved, even into a worktree that
-// is deleted later.
+// is deleted later. The project is that directory's too; the branch may also come
+// from elsewhere in the project, such as a worktree.
 func (s *Session) identify(e hookproto.Event) {
 	started := e.Event == hookproto.EventSessionStart && e.Source != "compact"
 	if e.CWD != "" && (started || s.CWD == "") {
 		s.CWD = e.CWD
 	}
-	if e.Project != "" {
-		s.Project, s.Branch = clip(e.Project), clip(e.Branch)
+	project := clip(e.Project)
+	if project != "" && (e.CWD == s.CWD || project == s.Project) {
+		s.Project, s.Branch = project, clip(e.Branch)
 	}
 	if e.Model != "" {
 		s.Model = clip(e.Model)

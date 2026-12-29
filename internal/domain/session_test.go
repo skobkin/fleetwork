@@ -669,6 +669,29 @@ func TestDirectoryIsWhereTheSessionStarted(t *testing.T) {
 	}
 }
 
+// The project belongs to that directory, so a card must not change groups when
+// the agent works elsewhere for a while.
+func TestProjectIsWhereTheSessionStarted(t *testing.T) {
+	at := func(dir, project, branch string) opt {
+		return func(e *hookproto.Event) { e.CWD, e.Project, e.Branch = dir, project, branch }
+	}
+	r := in(t, StateWorking)
+	want := func(step, project, branch string) {
+		t.Helper()
+		if r.s.Project != project || r.s.Branch != branch {
+			t.Errorf("%s: project %q, branch %q", step, r.s.Project, r.s.Branch)
+		}
+	}
+	r.apply(hookproto.EventPostToolUse, tool("Bash"), at("/tmp", "tmp", ""))
+	want("elsewhere", "x", "main")
+	r.apply(hookproto.EventPostToolUse, tool("Bash"), at("/src/x/.claude/worktrees/w", "x", "w"))
+	want("in a worktree", "x", "w")
+	r.apply(hookproto.EventPostToolUse, tool("Bash"), at("/src/x", "renamed", "main"))
+	want("back in the directory", "renamed", "main")
+	r.apply(hookproto.EventSessionStart, source("resume"), at("/src/y", "y", "dev"))
+	want("after a resume elsewhere", "y", "dev")
+}
+
 // The hooks of a closing session run side by side, so a sub-agent's end may
 // carry a later time than the session's. It says nothing about the session.
 func TestSubagentStopDoesNotReopen(t *testing.T) {
