@@ -159,6 +159,10 @@ func publicURL(raw string) (string, error) {
 	if strings.ContainsFunc(host, func(r rune) bool { return r > unicode.MaxASCII }) {
 		return "", errors.New("must have an international host name in its ASCII form, which starts with xn--")
 	}
+	// They also shorten an IPv6 address.
+	if addr, err := netip.ParseAddr(host); err == nil {
+		host = addr.String()
+	}
 	port := u.Port()
 	switch u.Scheme {
 	case "https":

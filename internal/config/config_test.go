@@ -151,6 +151,8 @@ func TestPublicURL(t *testing.T) {
 		"http://127.0.0.1:8080":       "http://127.0.0.1:8080",
 		"http://localhost":            "http://localhost",
 		"http://[::1]:8080":           "http://[::1]:8080",
+		"http://[0:0:0:0:0:0:0:1]":    "http://[::1]",
+		"https://[2001:DB8:0::01]":    "https://[2001:db8::1]",
 		"https://FW.example.com:443/": "https://fw.example.com",
 		"https://fw.example.com:8443": "https://fw.example.com:8443",
 		"https://xn--mnchen-3ya.test": "https://xn--mnchen-3ya.test",
