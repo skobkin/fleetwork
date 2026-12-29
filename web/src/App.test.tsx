@@ -511,6 +511,20 @@ describe('details', () => {
     expect(document.querySelector('.branch')).toBeNull()
   })
 
+  it.each([
+    ['', 'No plan'],
+    ['ship', '/ship']
+  ])('does not promise a plan for an ended session (command "%s")', async (command, line) => {
+    replies['GET /api/v1/sessions/7'] = () => [
+      200,
+      { ...detail, state: 'ended', ended_at: detail.last_change_at, goal: null, command, items: [], plans: [] }
+    ]
+    await open('/sessions/7')
+    await waitFor(() => expect(document.querySelector('.goal')!.textContent).toBe(line))
+    expect(screen.getAllByText('No plan')).toHaveLength(1)
+    expect(screen.queryByText('No plan yet')).toBeNull()
+  })
+
   it('says once that there is no plan yet between plans', async () => {
     replies['GET /api/v1/sessions/7'] = () => [200, { ...detail, plan_over: true, command: '' }]
     await open('/sessions/7')

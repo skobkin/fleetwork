@@ -10,7 +10,7 @@ import { Meter } from '../components/Meter'
 import { StateTag } from '../components/StateTag'
 import { StatusIcon } from '../components/StatusIcon'
 import { harnessNames } from '../lib/group'
-import { hasPlan, progressWords } from '../lib/plan'
+import { hasPlan, noPlan, progressWords } from '../lib/plan'
 import { resumeCommand } from '../lib/shell'
 import { describeStatus } from '../lib/status'
 import { ago, duration, runningFor, stamp } from '../lib/time'
@@ -205,7 +205,7 @@ function Plans({ session: s, plans, now }: { session: Summary; plans: Plan[]; no
           <Items plan={current} endedAt={s.ended_at} now={now} />
         </div>
       )}
-      {none && <p class="no-plan">No plan yet</p>}
+      {none && <p class="no-plan">{noPlan(s)}</p>}
       {earlier.map((plan) => {
         const ended = endedAt(plan)
 
