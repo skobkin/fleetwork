@@ -81,7 +81,7 @@ func (s *Session) answer(e hookproto.Event) {
 			return w.AgentID == e.AgentID && w.Tool != "" && w.Tool == e.Tool &&
 				(w.ToolUseID == "" || e.ToolUseID == "") && (e.At.IsZero() || !e.At.Before(w.At))
 		})
-		if i >= 0 && s.runningCalls(e.AgentID, e.Tool) >= s.openQuestions(e.AgentID, e.Tool) {
+		if i >= 0 && s.runningCalls(s.Waits[i]) >= s.openQuestions(e.AgentID, e.Tool) {
 			return
 		}
 	}
@@ -90,10 +90,12 @@ func (s *Session) answer(e hookproto.Event) {
 	}
 }
 
-func (s *Session) runningCalls(agentID, tool string) int {
+// runningCalls counts the running calls a question could be about. One that
+// started well before it was blocked without a word, or has no part in it.
+func (s *Session) runningCalls(w Wait) int {
 	n := 0
 	for _, t := range s.Tools {
-		if t.AgentID == agentID && t.Name == tool {
+		if t.AgentID == w.AgentID && t.Name == w.Tool && w.At.Sub(t.ClientAt) < declinedAfter {
 			n++
 		}
 	}

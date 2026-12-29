@@ -166,3 +166,15 @@ func TestRequestReplacesEarlierNotification(t *testing.T) {
 		t.Errorf("waits: %+v", r.s.Waits)
 	}
 }
+
+// Claude reports no finish for a call a deny rule blocks, so it stays in
+// flight; it must not keep a later question of the same tool open.
+func TestBlockedCallDoesNotHoldALaterQuestion(t *testing.T) {
+	r := in(t, StateWorking)
+	r.pre("Bash", "blocked")
+	r.wait(10 * time.Second)
+	r.pre("Bash", "asked")
+	r.ask("Bash")
+	r.post("Bash", "asked")
+	r.want(StateWorking)
+}

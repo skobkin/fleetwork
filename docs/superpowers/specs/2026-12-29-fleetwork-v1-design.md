@@ -60,6 +60,10 @@ The **session** is the main entity; plans are an optional part of it. SQLite tab
 - **Reopening:** any new event reopens an ended session. Clear and fork create a new one.
 - **Context:** after compaction or resume, the current plan is put back into the agent's context.
 
+**Known limits**, because the harnesses send no event for these:
+- Approving a permission request isn't reported, so the card shows waiting until that call finishes.
+- With several parallel calls of the same tool, a question can stay open until the other call ends.
+
 #### Hook events (verified live on Claude Code 2.1.358 and Codex CLI 0.173.0)
 
 | Event | Claude | Codex | Effect |
