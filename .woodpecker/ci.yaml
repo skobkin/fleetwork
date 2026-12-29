@@ -69,8 +69,9 @@ steps:
       - goreleaser release --snapshot --clean --skip=publish
 
   # Builds both architectures and pushes nothing. The plugin must be listed in
-  # WOODPECKER_PLUGINS_PRIVILEGED on the Woodpecker server, so pull request code
-  # never gets it. On tags the image is built by release.yaml instead.
+  # WOODPECKER_PLUGINS_PRIVILEGED on the Woodpecker server. A pull request can
+  # edit this file, so the protection is Woodpecker's approval setting (see
+  # AGENTS.md). On tags the image is built by release.yaml instead.
   - name: image
     image: woodpeckerci/plugin-docker-buildx:6
     depends_on: []
