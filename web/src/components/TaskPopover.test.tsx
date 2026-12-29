@@ -235,6 +235,17 @@ describe('TaskPopover', () => {
     expect(popup()).toBeNull()
   })
 
+  it('keeps the focus of a popup opened by keyboard when its card moves, so that it closes with it', async () => {
+    const remount = movable()
+    keyboardFocus(button())
+    remount()
+    await wait(0)
+    expect(popup()).not.toBeNull()
+    expect(document.activeElement).toBe(button())
+    void act(() => button().blur())
+    expect(popup()).toBeNull()
+  })
+
   it('leaves a pinned popup and one opened by focus to the pointer', async () => {
     show()
     keyboardFocus(button())

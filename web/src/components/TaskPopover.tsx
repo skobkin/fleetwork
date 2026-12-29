@@ -190,6 +190,13 @@ function Progress({ session: s, now }: { session: Summary; now: number }) {
 
   useLayoutEffect(() => {
     count(id, 1)
+    // A card drawn anew has lost the focus that holds its list open.
+    const kept = useOpen.getState().open
+    if (kept?.id === id && kept.by === 'focus' && document.activeElement === document.body) {
+      returning.current = true
+      button.current?.focus({ preventScroll: true })
+      returning.current = false
+    }
 
     return () => {
       clearTimeout(timer.current)

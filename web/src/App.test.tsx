@@ -466,6 +466,15 @@ describe('details', () => {
     expect(screen.queryByText('No plan')).toBeNull()
   })
 
+  it('does not show a plan that was replaced half-way as all done', async () => {
+    const [step] = detail.plans[0]!.items
+    const left = ['done', 'cancelled', 'cancelled'].map((status, i) => ({ ...step!, id: `p1.${i + 1}`, status }))
+    replies['GET /api/v1/sessions/7'] = () => [200, { ...detail, plans: [detail.plans[0]!, { ...detail.plans[1]!, items: left }] }]
+    await open('/sessions/7')
+    const plans = await screen.findByRole('region', { name: 'Plans' })
+    expect(plans.querySelector('.earlier-facts > span')!.textContent).toBe('1 of 1 done, 2 cancelled')
+  })
+
   it.each([
     ['', 'No plan yet', false],
     ['ship', '/ship', true]

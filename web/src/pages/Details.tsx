@@ -155,8 +155,12 @@ function Items({ plan, endedAt, now }: { plan: Plan; endedAt: string | null; now
 
 const planProgress = (plan: Plan): string => {
   const done = plan.items.filter((i) => i.status === 'done').length
+  const cancelled = plan.items.filter((i) => i.status === 'cancelled').length
+  const total = plan.items.length - cancelled
+  const words = progressWords(done, total)
 
-  return progressWords(done, plan.items.filter((i) => i.status !== 'cancelled').length)
+  // Replacing a plan cancels what was left of it, which must not look all done.
+  return total > 0 && cancelled > 0 ? `${words}, ${cancelled} cancelled` : words
 }
 
 /** When a plan ended: when it was replaced, or when its last item finished. */
