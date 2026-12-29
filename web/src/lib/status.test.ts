@@ -10,16 +10,29 @@ describe('describeStatus', () => {
     expect(describeStatus(session(), at('12:00:00'))).toMatchObject({ kind: 'working', label: 'Working', detail: 'running Bash, 2 min' })
   })
 
-  it('turns into "no signal" from the time of the last event, without a message', () => {
+  it('says how long a working session has been silent, from 15 minutes on', () => {
     const s = session({ last_activity_at: '2026-12-29T11:59:00Z' })
-    expect(describeStatus(s, at('12:13:00')).kind).toBe('working')
-    expect(describeStatus(s, at('12:21:00'))).toMatchObject({ kind: 'nosignal', label: 'No signal', detail: 'for 22 min, running Bash' })
-    expect(describeStatus(s, at('12:22:00')).detail).toBe('for 23 min, running Bash')
+    expect(describeStatus(s, at('12:13:00'))).toMatchObject({ kind: 'working', detail: 'running Bash, 15 min' })
+    expect(describeStatus(s, at('12:14:00'))).toMatchObject({ kind: 'working', detail: 'running Bash, 16 min, last heard 15 min ago' })
   })
 
-  it('trusts the server flag and names background tasks', () => {
-    const s = session({ unconfirmed: true, tool: null, background_tasks: 2, subagents: [] })
-    expect(describeStatus(s, at('12:20:00')).detail).toBe('for 21 min, 2 background tasks')
+  it.each([
+    [{ tool: null, background_tasks: 1 }, '1 background task, last heard 31 min ago'],
+    [{ tool: null }, '1 sub-agent, last heard 31 min ago'],
+    [{ tool: null, subagents: [] }, 'last heard 31 min ago']
+  ])('names what a silent session runs: %o', (over, detail) => {
+    const s = session({ last_activity_at: '2026-12-29T11:29:00Z', ...over })
+    expect(describeStatus(s, at('12:00:00')).detail).toBe(detail)
+  })
+
+  it('shows "no signal" only when the server says so, without naming tools', () => {
+    const s = session({ state: 'quiet', unconfirmed: true, last_activity_at: '2026-12-29T09:30:00Z', background_tasks: 2 })
+    expect(describeStatus(s, at('12:00:00'))).toMatchObject({ kind: 'nosignal', label: 'No signal', detail: 'for 2 h 30 min' })
+  })
+
+  it('shows a finished idle session as such', () => {
+    const s = session({ state: 'idle', finished: true, tool: null })
+    expect(describeStatus(s, at('12:02:00'))).toMatchObject({ kind: 'finished', label: 'Finished', detail: 'for 3 min' })
   })
 
   it.each([

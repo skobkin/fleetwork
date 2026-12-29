@@ -13,6 +13,7 @@ const shapes: Record<Kind, preact.JSX.Element> = {
       stroke-dasharray="3 1.500"
     />
   ),
+  finished: <path d="m2 8.500 4 4 8-9" fill="none" stroke="currentColor" stroke-width="2.500" />,
   idle: <path d="M3 2h3.500v12H3Zm6.500 0H13v12H9.500Z" />,
   quiet: <path d="M9 1a7 7 0 1 0 6 10A6 6 0 0 1 9 1Z" />,
   ended: <path d="M3 3h10v10H3Z" />

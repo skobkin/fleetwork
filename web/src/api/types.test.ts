@@ -6,8 +6,12 @@ import machines from '../../../internal/contract/testdata/machines.json'
 import me from '../../../internal/contract/testdata/me.json'
 import sessions from '../../../internal/contract/testdata/sessions.json'
 import ended from '../../../internal/contract/testdata/summary_ended.json'
+import finished from '../../../internal/contract/testdata/summary_finished.json'
 import idle from '../../../internal/contract/testdata/summary_idle.json'
+import planOver from '../../../internal/contract/testdata/summary_plan_over.json'
+import planning from '../../../internal/contract/testdata/summary_planning.json'
 import quiet from '../../../internal/contract/testdata/summary_quiet.json'
+import silent from '../../../internal/contract/testdata/summary_silent.json'
 import waiting from '../../../internal/contract/testdata/summary_waiting.json'
 import working from '../../../internal/contract/testdata/summary_working.json'
 import wsMachines from '../../../internal/contract/testdata/ws_machines.json'
@@ -16,7 +20,7 @@ import wsSession from '../../../internal/contract/testdata/ws_session.json'
 import wsRemoved from '../../../internal/contract/testdata/ws_session_removed.json'
 import wsSnapshot from '../../../internal/contract/testdata/ws_snapshot.json'
 import wsEmpty from '../../../internal/contract/testdata/ws_snapshot_empty.json'
-import type { Detail, Item, Machine, Plan, Subagent, Summary, TimelineEvent } from './types'
+import type { Detail, Item, Machine, Plan, Subagent, Summary, SummaryItem, TimelineEvent } from './types'
 
 type Check = (v: unknown) => boolean
 // A Shape must list every key of the declared type, so the compiler keeps these
@@ -44,6 +48,9 @@ const obj = <T,>(shape: Shape<T>): Check => (v) => {
 }
 
 const subagent = obj<Subagent>({ id: str, type: str, started_at: time, ended_at: orNull(time) })
+const status = oneOf('pending', 'in_progress', 'blocked', 'done', 'cancelled')
+const kind = oneOf('', 'research', 'design', 'code', 'test', 'review', 'docs', 'release')
+const summaryItem = obj<SummaryItem>({ id: str, text: str, status, kind, started_at: orNull(time) })
 const summaryShape: Shape<Summary> = {
   id: num,
   machine: obj<Summary['machine']>({ id: num, name: str }),
@@ -58,12 +65,16 @@ const summaryShape: Shape<Summary> = {
   pinned: bool,
   goal: orNull(str),
   counts: obj<Summary['counts']>({ total: num, done: num, in_progress: num, blocked: num, pending: num, cancelled: num }),
-  current_item: orNull(str),
-  item_texts: list(str),
-  badges: list(oneOf('no_plan', 'plan_complete', 'stale', 'bulk_ticked')),
+  items: list(summaryItem),
+  plan_over: bool,
+  finished: bool,
+  planning: bool,
+  command: str,
+  badges: list(oneOf('no_plan', 'left_in_progress', 'bulk_ticked')),
   tool: orNull(obj<NonNullable<Summary['tool']>>({ name: str, started_at: time })),
   background_tasks: num,
   subagents: list(subagent),
+  subagent_count: num,
   tool_calls: num,
   started_at: time,
   state_since: time,
@@ -75,7 +86,8 @@ const summary = obj<Summary>(summaryShape)
 const item = obj<Item>({
   id: str,
   text: str,
-  status: oneOf('pending', 'in_progress', 'blocked', 'done', 'cancelled'),
+  status,
+  kind,
   note: str,
   created_at: time,
   changed_at: time,
@@ -110,6 +122,10 @@ describe('shared fixtures match the declared types', () => {
     ['working', working],
     ['waiting', waiting],
     ['idle', idle],
+    ['finished', finished],
+    ['planning', planning],
+    ['plan over', planOver],
+    ['silent', silent],
     ['quiet', quiet],
     ['ended', ended]
   ])('summary %s', (_, data) => {

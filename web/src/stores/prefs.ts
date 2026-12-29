@@ -25,7 +25,7 @@ const choices: Partial<Record<keyof Values, readonly string[]>> = {
   sort: ['change', 'start', 'progress'],
   theme: ['auto', 'dark', 'light'],
   harness: ['', 'claude', 'codex'],
-  state: ['', 'waiting', 'working', 'nosignal', 'idle', 'quiet']
+  state: ['', 'waiting', 'working', 'nosignal', 'finished', 'idle', 'quiet']
 }
 
 /** Reads what was stored, keeping only values that still make sense. */

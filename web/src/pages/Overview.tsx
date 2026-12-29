@@ -10,16 +10,16 @@ import { useNow } from '../lib/useNow'
 import { useFleet } from '../stores/fleet'
 import { usePrefs } from '../stores/prefs'
 
-const tallied: Kind[] = ['waiting', 'working', 'nosignal', 'idle', 'quiet']
+const tallied: Kind[] = ['waiting', 'working', 'nosignal', 'finished', 'idle', 'quiet']
 
 /** How many sessions are in each state. Each number also filters by its state. */
-function Tally({ sessions, now }: { sessions: Summary[]; now: number }) {
+function Tally({ sessions }: { sessions: Summary[] }) {
   const { state, set } = usePrefs()
 
   return (
     <div class="tally" role="group" aria-label="Filter by state">
       {tallied.map((kind) => {
-        const count = sessions.filter((s) => kindOf(s, now) === kind).length
+        const count = sessions.filter((s) => kindOf(s) === kind).length
 
         return (
           <button
@@ -162,13 +162,13 @@ export function Overview() {
     return <p class="empty">Waiting for the server.</p>
   }
   const all = Object.values(byID)
-  const shown = filterSessions(all, prefs, now)
+  const shown = filterSessions(all, prefs)
   const { pinned, groups, minor } = arrange(shown, prefs.group, prefs.sort)
 
   return (
     <>
       <h1 class="visually-hidden">Overview</h1>
-      <Tally sessions={all} now={now} />
+      <Tally sessions={all} />
       <Controls sessions={all} />
       {all.length === 0 && (
         <p class="empty">

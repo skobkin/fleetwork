@@ -3,7 +3,8 @@
 export type Harness = 'claude' | 'codex'
 export type SessionState = 'working' | 'waiting' | 'idle' | 'quiet' | 'ended'
 export type ItemStatus = 'pending' | 'in_progress' | 'blocked' | 'done' | 'cancelled'
-export type Badge = 'no_plan' | 'plan_complete' | 'stale' | 'bulk_ticked'
+export type ItemKind = '' | 'research' | 'design' | 'code' | 'test' | 'review' | 'docs' | 'release'
+export type Badge = 'no_plan' | 'left_in_progress' | 'bulk_ticked'
 
 export interface Counts {
   total: number
@@ -21,6 +22,15 @@ export interface Subagent {
   ended_at: string | null
 }
 
+/** One item of the current plan as the overview shows it. */
+export interface SummaryItem {
+  id: string
+  text: string
+  status: ItemStatus
+  kind: ItemKind
+  started_at: string | null
+}
+
 export interface Summary {
   id: number
   machine: { id: number; name: string }
@@ -35,12 +45,17 @@ export interface Summary {
   pinned: boolean
   goal: string | null
   counts: Counts
-  current_item: string | null
-  item_texts: string[]
+  items: SummaryItem[]
+  /** A prompt came after the plan was finished: goal, counts and items describe that earlier task. */
+  plan_over: boolean
+  finished: boolean
+  planning: boolean
+  command: string
   badges: Badge[]
   tool: { name: string; started_at: string } | null
   background_tasks: number
   subagents: Subagent[]
+  subagent_count: number
   tool_calls: number
   started_at: string
   state_since: string
@@ -53,6 +68,7 @@ export interface Item {
   id: string
   text: string
   status: ItemStatus
+  kind: ItemKind
   note: string
   created_at: string
   changed_at: string

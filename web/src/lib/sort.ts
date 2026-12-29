@@ -1,9 +1,10 @@
 import type { Summary } from '../api/types'
+import { hasPlan } from './plan'
 
 export type SortKey = 'change' | 'start' | 'progress'
 
 /** Done out of the items that count; sessions without a plan come last. */
-const progress = (s: Summary): number => (s.counts.total === 0 ? -1 : s.counts.done / s.counts.total)
+const progress = (s: Summary): number => (!hasPlan(s) || s.counts.total === 0 ? -1 : s.counts.done / s.counts.total)
 
 const newest = (a: string, b: string): number => Date.parse(b) - Date.parse(a)
 

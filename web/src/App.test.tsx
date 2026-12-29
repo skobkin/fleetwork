@@ -11,7 +11,7 @@ import { App } from './App'
 import { useFleet } from './stores/fleet'
 import { usePrefs } from './stores/prefs'
 import { useAuth } from './stores/session'
-import { session } from './test/fixtures'
+import { items, session } from './test/fixtures'
 import { FakeSocket } from './test/socket'
 
 const hostile = '<img src=x onerror=alert(1)>'
@@ -73,7 +73,7 @@ async function open(path: string, sessions: Summary[] = []): Promise<void> {
 }
 
 const recent = (over: Partial<Summary> = {}): Summary =>
-  session({ last_activity_at: new Date().toISOString(), tool: null, subagents: [], ...over })
+  session({ last_activity_at: new Date().toISOString(), tool: null, subagents: [], subagent_count: 0, ...over })
 
 describe('signing in', () => {
   it('shows the login page on a 401, and the app after the password', async () => {
@@ -118,7 +118,7 @@ describe('signing in', () => {
 
 describe('overview', () => {
   it('shows agent text as text', async () => {
-    await open('/', [recent({ goal: hostile, current_item: hostile, project: hostile, branch: hostile })])
+    await open('/', [recent({ goal: hostile, items: items(hostile), project: hostile, branch: hostile })])
     expect(screen.getByRole('link', { name: hostile })).toBeTruthy()
     expect(document.querySelector('img')).toBeNull()
   })
@@ -136,11 +136,11 @@ describe('overview', () => {
     expect(within(quick).getByRole('link', { name: 'scripted' })).toBeTruthy()
   })
 
-  it('marks a silent session as time passes, without any message', async () => {
+  it('says how long a session has been silent as time passes, without any message', async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true })
     await open('/', [recent({ tool: { name: 'Bash', started_at: new Date().toISOString() } })])
     const row = screen.getByRole('article')
-    expect(row.dataset.kind).toBe('working')
+    expect(row.textContent).not.toContain('last heard')
 
     // Keep the socket: a long gap would look like sleep and reconnect.
     for (let minute = 0; minute < 22; minute++) {
@@ -148,9 +148,42 @@ describe('overview', () => {
         await vi.advanceTimersByTimeAsync(60_000)
       })
     }
-    expect(row.dataset.kind).toBe('nosignal')
-    expect(row.textContent).toContain('No signal')
-    expect(row.textContent).toContain('for 22 min, running Bash')
+    expect(row.dataset.kind).toBe('working')
+    expect(row.textContent).toContain('running Bash, 22 min, last heard 22 min ago')
+  })
+
+  it('counts and filters finished sessions beside idle ones', async () => {
+    await open('/', [recent({ id: 1, goal: 'Parked', state: 'idle' }), recent({ id: 2, goal: 'Reviewed', state: 'idle', finished: true })])
+    const finished = screen.getByRole('button', { name: /Finished/ })
+    expect(finished.textContent).toBe('1Finished')
+    fireEvent.click(finished)
+    expect(screen.queryByRole('link', { name: 'Parked' })).toBeNull()
+    expect(screen.getByRole('link', { name: 'Reviewed' })).toBeTruthy()
+  })
+
+  it('shows the first item in progress', async () => {
+    const list = items('Pending one', 'First active', 'Second active')
+    await open('/', [recent({ items: [{ ...list[0]!, status: 'pending' }, { ...list[1]!, status: 'in_progress' }, { ...list[2]!, status: 'in_progress' }] })])
+    expect(screen.getByRole('article').querySelector('.current')!.textContent).toBe('In progress: First active')
+  })
+
+  it.each([
+    ['code-review', '/code-review'],
+    ['', 'No plan yet']
+  ])('does not show the plan of a previous task as current (command "%s")', async (command, heading) => {
+    const done = { ...items('Step 1')[0]!, status: 'in_progress' as const }
+    const counts = { total: 4, done: 4, in_progress: 0, blocked: 0, pending: 0, cancelled: 0 }
+    await open('/', [recent({ plan_over: true, command, goal: 'Add login', counts, items: [done] })])
+    const row = screen.getByRole('article')
+    expect(within(row).getByRole('link').textContent).toBe(heading)
+    expect(row.textContent).toContain('Previous: Add login, 4 of 4 done')
+    expect(row.querySelector('.progress')).toBeNull()
+    expect(row.querySelector('.current')).toBeNull()
+  })
+
+  it('names the new badges', async () => {
+    await open('/', [recent({ badges: ['left_in_progress'] })])
+    expect(screen.getByText('Left in progress').dataset.badge).toBe('left_in_progress')
   })
 
   it('filters by state from the tally', async () => {
@@ -216,6 +249,16 @@ describe('details', () => {
     expect(screen.getByText('Read the code').closest('s')).not.toBeNull()
     expect(screen.getByText('not needed')).toBeTruthy()
     expect(screen.getByText('p2.1 set to done')).toBeTruthy()
+  })
+
+  it('does not show the plan of a previous task as current', async () => {
+    replies['GET /api/v1/sessions/7'] = () => [200, { ...detail, plan_over: true, command: 'code-review' }]
+    await open('/sessions/7')
+    await screen.findByText('Step 2')
+    expect(screen.getByRole('heading', { level: 1 }).textContent).toBe('/code-review')
+    expect(screen.getByText('Add login').closest('p')!.textContent).toBe('Previous: Add login, 1 of 3 done')
+    expect(screen.getByRole('heading', { name: 'Previous plan' })).toBeTruthy()
+    expect(document.querySelector('.progress')).toBeNull()
   })
 
   it('gives no command for an unusable session ID', async () => {

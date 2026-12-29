@@ -9,7 +9,7 @@ export function describeEvent({ kind, data }: TimelineEvent): string {
     case 'session_started':
       return data.source ? `Session started (${data.source})` : 'Session started'
     case 'state':
-      return `Went from ${state(data.from)} to ${state(data.to)}`
+      return `Went from ${state(data.from)} to ${state(data.finished === 'true' ? 'finished' : data.to)}`
     case 'subagent_started':
       return data.type ? `Sub-agent started: ${data.type}` : 'Sub-agent started'
     case 'subagent_ended':
@@ -17,6 +17,10 @@ export function describeEvent({ kind, data }: TimelineEvent): string {
     case 'plan_created':
       return data.goal ? `New plan: ${data.goal}` : 'New plan'
     case 'plan_revised':
+      if (data.goal) {
+        return `Goal changed: ${data.goal}`
+      }
+
       return data.reason ? `Plan revised: ${data.reason}` : 'Plan revised'
     case 'item':
       return `${data.id} set to ${(data.status ?? '').replace('_', ' ')}`

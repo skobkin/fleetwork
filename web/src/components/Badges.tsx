@@ -2,8 +2,7 @@ import type { Badge } from '../api/types'
 
 const labels: Record<Badge, [string, string]> = {
   no_plan: ['No plan', 'The agent has not made a plan.'],
-  plan_complete: ['Plan complete', 'Work goes on after the last item was finished.'],
-  stale: ['Stale item', 'An item has been in progress for over 30 minutes.'],
+  left_in_progress: ['Left in progress', 'The agent stopped with an item still in progress.'],
   bulk_ticked: ['Ticked in bulk', 'Several items were finished within seconds.']
 }
 

@@ -1,12 +1,11 @@
 import { describe, expect, it } from 'vitest'
 
 import type { Counts } from '../api/types'
-import { session } from '../test/fixtures'
+import { items, session } from '../test/fixtures'
 import { filterSessions, noFilter } from './filter'
 import { arrange, isMinor } from './group'
 import { sortSessions } from './sort'
 
-const now = Date.parse('2026-12-29T12:00:00Z')
 const counts = (done: number, total: number): Counts => ({ total, done, in_progress: 0, blocked: 0, pending: total - done, cancelled: 0 })
 const ids = (list: { id: number }[]): number[] => list.map((s) => s.id)
 
@@ -18,14 +17,14 @@ const b = session({
   machine: { id: 9, name: 'laptop' },
   state: 'idle',
   goal: 'Fix the parser',
-  item_texts: ['Write a fuzz test'],
+  items: items('Write a fuzz test'),
   last_change_at: '2026-12-29T11:30:00Z',
   started_at: '2026-12-29T09:00:00Z',
   counts: counts(1, 4)
 })
 const waiting = session({ id: 3, state: 'waiting', pinned: true, last_change_at: '2026-12-29T10:00:00Z', counts: counts(0, 2) })
-const minor = session({ id: 4, goal: null, tool_calls: 7, item_texts: [], counts: counts(0, 0), state: 'idle' })
-const busyNoPlan = session({ id: 5, goal: null, tool_calls: 8, item_texts: [], counts: counts(0, 0), last_change_at: '2026-12-29T09:00:00Z' })
+const minor = session({ id: 4, goal: null, tool_calls: 7, items: [], subagent_count: 0, counts: counts(0, 0), state: 'idle' })
+const busyNoPlan = session({ id: 5, goal: null, tool_calls: 8, items: [], subagent_count: 0, counts: counts(0, 0), last_change_at: '2026-12-29T09:00:00Z' })
 
 describe('sortSessions', () => {
   it('puts pinned first, then the latest change', () => {
@@ -44,6 +43,10 @@ describe('arrange', () => {
     const out = arrange([a, minor, busyNoPlan], 'none', 'change')
     expect(ids(out.minor)).toEqual([4])
     expect(ids(out.groups[0]!.sessions)).toEqual([1, 5])
+  })
+
+  it('never treats a session with a command or sub-agents as minor', () => {
+    expect([isMinor({ ...minor, command: 'code-review' }), isMinor({ ...minor, subagent_count: 1 })]).toEqual([false, false])
   })
 
   it('never treats a waiting session as minor, pinned or not', () => {
@@ -76,7 +79,7 @@ describe('arrange', () => {
 
 describe('filterSessions', () => {
   const all = [a, b, waiting, minor, busyNoPlan]
-  const run = (over: Partial<typeof noFilter>): number[] => ids(filterSessions(all, { ...noFilter, ...over }, now))
+  const run = (over: Partial<typeof noFilter>): number[] => ids(filterSessions(all, { ...noFilter, ...over }))
 
   it('filters by machine, project, harness and state', () => {
     expect(run({ machine: '9' })).toEqual([2])
@@ -85,10 +88,17 @@ describe('filterSessions', () => {
     expect(run({ state: 'waiting' })).toEqual([3])
   })
 
-  it('counts a silent working session as "no signal", not as working', () => {
-    const silent = session({ id: 6, last_activity_at: '2026-12-29T11:00:00Z' })
-    expect(ids(filterSessions([a, silent], { ...noFilter, state: 'nosignal' }, now))).toEqual([6])
-    expect(ids(filterSessions([a, silent], { ...noFilter, state: 'working' }, now))).toEqual([1])
+  it('tells "no signal" by the server alone', () => {
+    const silent = session({ id: 6, state: 'quiet', unconfirmed: true })
+    expect(ids(filterSessions([a, silent], { ...noFilter, state: 'nosignal' }))).toEqual([6])
+    expect(ids(filterSessions([a, silent], { ...noFilter, state: 'working' }))).toEqual([1])
+    expect(ids(filterSessions([a, silent], { ...noFilter, state: 'quiet' }))).toEqual([])
+  })
+
+  it('tells finished sessions from idle ones', () => {
+    const done = session({ id: 6, state: 'idle', finished: true })
+    expect(ids(filterSessions([b, done], { ...noFilter, state: 'finished' }))).toEqual([6])
+    expect(ids(filterSessions([b, done], { ...noFilter, state: 'idle' }))).toEqual([2])
   })
 
   it('searches goals, and item text only when asked', () => {
@@ -99,5 +109,23 @@ describe('filterSessions', () => {
 
   it('can hide every session without a plan', () => {
     expect(run({ withPlan: true })).toEqual([1, 2, 3])
+  })
+})
+
+describe('a plan of a previous task', () => {
+  const over = session({ id: 7, plan_over: true, counts: counts(4, 4), goal: 'Add login', items: items('Step 1') })
+
+  it('counts as no plan for the filter and for sorting by progress', () => {
+    expect(ids(filterSessions([a, over], { ...noFilter, withPlan: true }))).toEqual([1])
+    expect(ids(sortSessions([over, b], 'progress'))).toEqual([2, 7])
+  })
+
+  it('is still found by its goal and items', () => {
+    expect(ids(filterSessions([over], { ...noFilter, query: 'login' }))).toEqual([7])
+    expect(ids(filterSessions([over], { ...noFilter, query: 'step', itemText: true }))).toEqual([7])
+  })
+
+  it('is not a quick run', () => {
+    expect(isMinor({ ...over, tool_calls: 1 })).toBe(false)
   })
 })

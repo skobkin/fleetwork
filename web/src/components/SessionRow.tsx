@@ -1,15 +1,18 @@
 import type { Summary } from '../api/types'
 import { harnessNames } from '../lib/group'
+import { currentItem, hasPlan, headline } from '../lib/plan'
 import { describeStatus } from '../lib/status'
 import { ago, stamp } from '../lib/time'
 import { Badges } from './Badges'
 import { Link } from './Link'
 import { Meter } from './Meter'
+import { PreviousPlan } from './PreviousPlan'
 import { StateTag } from './StateTag'
 
 /** One session as a strip: its state, what it does, and how far it is. */
 export function SessionRow({ session: s, now }: { session: Summary; now: number }) {
   const status = describeStatus(s, now)
+  const current = currentItem(s)
 
   return (
     <article class="strip" data-kind={status.kind}>
@@ -17,13 +20,14 @@ export function SessionRow({ session: s, now }: { session: Summary; now: number 
       <div class="what">
         <h3>
           <Link href={`/sessions/${s.id}`}>
-            <bdi>{s.goal ?? s.project}</bdi>
+            <bdi>{headline(s)}</bdi>
           </Link>
         </h3>
-        {s.current_item !== null && (
+        <PreviousPlan session={s} />
+        {current && (
           <p class="current">
             <span class="visually-hidden">In progress: </span>
-            <bdi>{s.current_item}</bdi>
+            <bdi>{current.text}</bdi>
           </p>
         )}
         {s.subagents.length > 0 && (
@@ -49,7 +53,7 @@ export function SessionRow({ session: s, now }: { session: Summary; now: number 
         </p>
       </div>
       <div class="far">
-        <Meter counts={s.counts} />
+        {hasPlan(s) && <Meter counts={s.counts} />}
         <p class="badges">
           <Badges badges={s.badges} />
         </p>

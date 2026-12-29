@@ -18,6 +18,7 @@
   --on-waiting: #2b1c02;
   --working: #63cfa4;
   --nosignal: #f08b80;
+  --finished: #b6d169;
   --idle: #94add3;
   --quiet: #ab9ccb;
   --ended: #8b96a7;
@@ -39,6 +40,7 @@
   --on-waiting: #2b1c02;
   --working: #0b7250;
   --nosignal: #ad332a;
+  --finished: #53660c;
   --idle: #3f5f91;
   --quiet: #655191;
   --ended: #5b6575;
@@ -59,7 +61,8 @@
     --chevron: #69e;
     --working: #0b7250;
     --nosignal: #ad332a;
-    --idle: #3f5f91;
+    --finished: #53660c;
+  --idle: #3f5f91;
     --quiet: #655191;
     --ended: #5b6575;
   }
@@ -335,6 +338,10 @@ main > h1 {
   --state: var(--nosignal);
 }
 
+[data-kind='finished'] {
+  --state: var(--finished);
+}
+
 [data-kind='idle'] {
   --state: var(--idle);
 }
@@ -350,7 +357,7 @@ main > h1 {
 /* The tally: the state of the whole fleet, read first. */
 .tally {
   display: grid;
-  grid-template-columns: repeat(5, 1fr);
+  grid-template-columns: repeat(6, 1fr);
   gap: 1px;
   overflow: hidden;
   border: 1px solid var(--line);
@@ -630,7 +637,7 @@ h3 a:hover {
   font-size: 0.75rem;
 }
 
-.badge[data-badge='stale'],
+.badge[data-badge='left_in_progress'],
 .badge[data-badge='bulk_ticked'] {
   border-color: var(--waiting);
 }

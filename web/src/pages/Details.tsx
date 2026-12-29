@@ -5,8 +5,10 @@ import type { Detail, Item, ItemStatus, Plan, Subagent, Summary } from '../api/t
 import { Badges } from '../components/Badges'
 import { CopyBlock } from '../components/CopyBlock'
 import { Meter } from '../components/Meter'
+import { PreviousPlan } from '../components/PreviousPlan'
 import { StateTag } from '../components/StateTag'
 import { harnessNames } from '../lib/group'
+import { hasPlan, headline } from '../lib/plan'
 import { resumeCommand } from '../lib/shell'
 import { describeStatus } from '../lib/status'
 import { ago, duration, stamp } from '../lib/time'
@@ -201,9 +203,10 @@ export function Details({ id }: { id: number }) {
       {failed}
       <StateTag status={describeStatus(s, now)} />
       <h1>
-        <bdi>{s.goal ?? s.project}</bdi>
+        <bdi>{headline(s)}</bdi>
       </h1>
-      <Meter counts={s.counts} />
+      <PreviousPlan session={s} />
+      {hasPlan(s) && <Meter counts={s.counts} />}
       <p class="badges">
         <Badges badges={s.badges} />
       </p>
@@ -248,7 +251,7 @@ export function Details({ id }: { id: number }) {
         <CopyBlock label="Resume this session" text={command} />
       )}
 
-      <h2>Plan</h2>
+      <h2>{s.plan_over ? 'Previous plan' : 'Plan'}</h2>
       {current ? (
         <>
           {current.reason && (
