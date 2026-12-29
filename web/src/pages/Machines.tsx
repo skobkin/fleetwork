@@ -8,6 +8,9 @@ import { useNow } from '../lib/useNow'
 import { useFleet } from '../stores/fleet'
 import { useAuth } from '../stores/session'
 
+// Nothing announces that a machine was used or that its sessions changed.
+const refreshEvery = 60_000
+
 interface RowProps {
   machine: Machine
   now: number
@@ -120,7 +123,12 @@ export function Machines() {
     }
   }, [])
 
-  useEffect(() => void load(), [load, version, snapshots])
+  useEffect(() => {
+    void load()
+    const timer = setInterval(() => void load(), refreshEvery)
+
+    return () => clearInterval(timer)
+  }, [load, version, snapshots])
 
   const run = async (action: () => Promise<unknown>): Promise<boolean> => {
     if (running.current) {

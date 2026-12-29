@@ -481,6 +481,17 @@ describe('machines', () => {
     await waitFor(() => expect(calls.filter((c) => c === 'GET /api/v1/machines')).toHaveLength(before + 1))
   })
 
+  it('keeps the last use and the open sessions current', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    await open('/machines')
+    await screen.findByRole('heading', { name: 'dev-vm' })
+    const before = calls.filter((c) => c === 'GET /api/v1/machines').length
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(60_000)
+    })
+    expect(calls.filter((c) => c === 'GET /api/v1/machines')).toHaveLength(before + 1)
+  })
+
   it('drops a loading error once the list has loaded', async () => {
     replies['GET /api/v1/machines'] = () => [500, { detail: 'internal error' }]
     await open('/machines')
