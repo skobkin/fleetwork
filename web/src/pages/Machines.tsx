@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'preact/hooks'
 
-import { api } from '../api/client'
+import { api, ApiError } from '../api/client'
 import type { Machine, MachineKey } from '../api/types'
 import { KeySetup, type CreatedKey } from '../components/KeySetup'
 import { ago, stamp } from '../lib/time'
@@ -19,11 +19,21 @@ interface RowProps {
 function MachineRow({ machine: m, now, busy, onReplace, onRevoke }: RowProps) {
   const [asking, setAsking] = useState<'replace' | 'revoke' | null>(null)
   const revoked = m.key_prefix === null
-  const confirm = useRef<HTMLButtonElement>(null)
-  useEffect(() => confirm.current?.focus(), [asking])
+  const row = useRef<HTMLLIElement>(null)
+  // The safe answer takes the focus, so that a held Enter confirms nothing.
+  const keep = useRef<HTMLButtonElement>(null)
+  useEffect(() => keep.current?.focus(), [asking])
+
+  // The buttons pressed are about to go or be disabled, so the row takes the
+  // focus. A new key then takes it for its heading.
+  const answer = (then?: () => void): void => {
+    row.current?.focus()
+    setAsking(null)
+    then?.()
+  }
 
   return (
-    <li class="panel machine">
+    <li class="panel machine" ref={row} tabIndex={-1}>
       <h3>
         <bdi>{m.name}</bdi>
       </h3>
@@ -50,7 +60,7 @@ function MachineRow({ machine: m, now, busy, onReplace, onRevoke }: RowProps) {
       </p>
       {asking === null ? (
         <p class="actions">
-          <button type="button" disabled={busy} onClick={() => (revoked ? onReplace() : setAsking('replace'))}>
+          <button type="button" disabled={busy} onClick={() => (revoked ? answer(onReplace) : setAsking('replace'))}>
             {revoked ? 'Create new key' : 'Replace key'}
           </button>
           {!revoked && (
@@ -67,19 +77,14 @@ function MachineRow({ machine: m, now, busy, onReplace, onRevoke }: RowProps) {
               : 'The key stops working at once and the open sessions end.'}
           </p>
           <button
-            ref={confirm}
             type="button"
             class="danger"
             disabled={busy}
-            onClick={() => {
-              const confirmed = asking === 'replace' ? onReplace : onRevoke
-              setAsking(null)
-              confirmed()
-            }}
+            onClick={() => answer(asking === 'replace' ? onReplace : onRevoke)}
           >
             {asking === 'replace' ? 'Yes, replace' : 'Yes, revoke'}
           </button>
-          <button type="button" onClick={() => setAsking(null)}>
+          <button ref={keep} type="button" onClick={() => answer()}>
             Keep the key
           </button>
         </div>
@@ -126,6 +131,14 @@ export function Machines() {
       done = true
     } catch (e) {
       fail(e)
+      // Without an answer, the change may still have been made. Not awaited,
+      // and quiet, so that the message above stays and the buttons come back.
+      if (e instanceof ApiError && e.status === 0) {
+        api.machines().then(
+          (list) => setMachines(list.machines),
+          () => {}
+        )
+      }
     }
     running.current = false
     setBusy(false)

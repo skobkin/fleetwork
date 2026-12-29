@@ -1,3 +1,4 @@
+import type { ComponentChildren } from 'preact'
 import { useEffect, useRef } from 'preact/hooks'
 
 import type { MachineKey, Me } from '../api/types'
@@ -12,6 +13,18 @@ import {
   releaseURL
 } from '../lib/setup'
 import { CopyBlock } from './CopyBlock'
+
+/** Steps a machine that had a key has most likely taken already. */
+function Plugin({ folded, children }: { folded: boolean; children: ComponentChildren }) {
+  return folded ? (
+    <details>
+      <summary>If the plugin isn’t installed yet</summary>
+      {children}
+    </details>
+  ) : (
+    <>{children}</>
+  )
+}
 
 /** A new key; replaced says that the machine had one before. */
 export type CreatedKey = MachineKey & { replaced: boolean }
@@ -47,11 +60,11 @@ export function KeySetup({ created, me, onDone }: { created: CreatedKey; me: Me;
       {replaced ? (
         <CopyBlock label="Claude Code: replace the MCP server" text={claudeReplace(me.public_url, key)} />
       ) : (
-        <>
-          <CopyBlock label="Claude Code: add the MCP server" text={claudeMcp(me.public_url, key)} />
-          <CopyBlock label="Claude Code: install the plugin" text={claudePlugin} />
-        </>
+        <CopyBlock label="Claude Code: add the MCP server" text={claudeMcp(me.public_url, key)} />
       )}
+      <Plugin folded={replaced}>
+        <CopyBlock label="Claude Code: install the plugin" text={claudePlugin} />
+      </Plugin>
 
       <h3>Set up Codex</h3>
       {replaced && <CopyBlock label="Codex: remove the old MCP server" text={codexRemove} />}
@@ -59,14 +72,12 @@ export function KeySetup({ created, me, onDone }: { created: CreatedKey; me: Me;
         {replaced ? 'Then add' : 'Add'} this to <code>~/.codex/config.toml</code>:
       </p>
       <CopyBlock label="Codex: config.toml" text={codexToml(me.public_url, key)} />
-      {!replaced && (
-        <>
-          <CopyBlock label="Codex: install the plugin" text={codexPlugin} />
-          <p>
-            Codex asks you to approve the hooks. Run <code>/hooks</code> in Codex and approve those of fleetwork.
-          </p>
-        </>
-      )}
+      <Plugin folded={replaced}>
+        <CopyBlock label="Codex: install the plugin" text={codexPlugin} />
+        <p>
+          Codex asks you to approve the hooks. Run <code>/hooks</code> in Codex and approve those of fleetwork.
+        </p>
+      </Plugin>
 
       <p>
         Check the setup with <code>~/.local/bin/fleetwork-client doctor</code>.

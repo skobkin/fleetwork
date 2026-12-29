@@ -50,6 +50,21 @@ function visit(path: string): void {
   window.history.pushState(null, '', path)
 }
 
+/** Leaves one request unanswered until it is given up. */
+function hangOn(path: string, method = 'GET'): void {
+  const plain = fetch
+  vi.stubGlobal(
+    'fetch',
+    vi.fn((url: string, init?: RequestInit) =>
+      url === path && (init?.method ?? 'GET') === method
+        ? new Promise<Response>((_, reject) =>
+            init!.signal!.addEventListener('abort', () => reject(new DOMException('aborted', 'AbortError')))
+          )
+        : plain(url, init)
+    )
+  )
+}
+
 async function open(path: string, sessions: Summary[] = []): Promise<void> {
   visit(path)
   render(<App />)
@@ -250,6 +265,38 @@ describe('details', () => {
     await screen.findByText('Step 2')
   })
 
+  it('fetches again after a reconnect, also for a session that has ended', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    replies['GET /api/v1/sessions/7'] = () => [200, reply]
+    await open('/sessions/7')
+    await screen.findByText('Step 2')
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(2000)
+    })
+    const count = (): number => calls.filter((c) => c === 'GET /api/v1/sessions/7').length
+    const before = count()
+    await act(() => FakeSocket.last.drop())
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(2000)
+    })
+    await act(() => FakeSocket.last.send({ type: 'snapshot', server_time: at(), sessions: [] }))
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(2000)
+    })
+    expect(count()).toBe(before + 1)
+  })
+
+  it('gives up a hung request and offers to try again', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    hangOn('/api/v1/sessions/7')
+    await open('/sessions/7')
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(20_000)
+    })
+    expect(screen.getByRole('alert').textContent).toContain('did not answer in time')
+    expect(screen.getByRole('button', { name: 'Try again' })).toBeTruthy()
+  })
+
   it('says when the session is gone', async () => {
     await open('/sessions/99')
     await screen.findByText(/no longer exists/)
@@ -293,30 +340,71 @@ describe('machines', () => {
     expect(JSON.stringify({ ...localStorage })).not.toContain(machineKey.key)
   })
 
+  const openRow = async (name: string): Promise<HTMLElement> => {
+    await open('/machines')
+
+    return (await screen.findByRole('heading', { name })).closest('li')!
+  }
+  const focused = (element: () => Element) => waitFor(() => expect(document.activeElement).toBe(element()))
+
   it('gives other commands when a key is replaced', async () => {
     replies['POST /api/v1/machines/2/key'] = () => [200, machineKey]
-    await open('/machines')
-    const row = (await screen.findByRole('heading', { name: 'dev-vm' })).closest('li')!
+    const row = await openRow('dev-vm')
     fireEvent.click(within(row).getByRole('button', { name: 'Replace key' }))
-    const confirm = within(row).getByRole('button', { name: 'Yes, replace' })
-    await waitFor(() => expect(document.activeElement).toBe(confirm))
-    fireEvent.click(confirm)
+    fireEvent.click(within(row).getByRole('button', { name: 'Yes, replace' }))
 
     const heading = await screen.findByRole('heading', { name: 'Key for dev-vm' })
-    await waitFor(() => expect(document.activeElement).toBe(heading))
+    await focused(() => heading)
     expect(screen.getByTestId('key-announcement').textContent).toBe('New key for dev-vm is shown below.')
     const text = document.body.textContent
     expect(text).toContain('claude mcp remove --scope user fleetwork\nclaude mcp add')
     expect(text).toContain('codex mcp remove fleetwork')
-    expect(text).not.toContain('plugin')
     expect(text).toContain('shasum -a 256')
+    // The plugin steps stay at hand, folded away.
+    const folded = screen.getAllByText('If the plugin isn\u2019t installed yet').map((s) => s.closest('details')!)
+    expect(folded.map((d) => d.open)).toEqual([false, false])
+    expect(folded[0]!.textContent).toContain('claude plugin install fleetwork@fleetwork')
+    expect(folded[1]!.textContent).toContain('codex plugin add fleetwork@fleetwork')
+    expect(folded[1]!.textContent).toContain('/hooks')
   })
 
-  it('moves focus to the confirm button before revoking', async () => {
-    await open('/machines')
-    const row = (await screen.findByRole('heading', { name: 'dev-vm' })).closest('li')!
+  it.each([
+    ['Replace key', 'Yes, replace'],
+    ['Revoke key', 'Yes, revoke']
+  ])('focuses the safe button after "%s", and the row when the key is kept', async (start, confirm) => {
+    const row = await openRow('dev-vm')
+    fireEvent.click(within(row).getByRole('button', { name: start }))
+    await focused(() => within(row).getByRole('button', { name: 'Keep the key' }))
+    expect(within(row).getByRole('button', { name: confirm })).not.toBe(document.activeElement)
+    fireEvent.click(within(row).getByRole('button', { name: 'Keep the key' }))
+    await focused(() => row)
+  })
+
+  it('returns focus to the row after revoking', async () => {
+    replies['DELETE /api/v1/machines/2/key'] = () => [204, null]
+    const row = await openRow('dev-vm')
     fireEvent.click(within(row).getByRole('button', { name: 'Revoke key' }))
-    await waitFor(() => expect(document.activeElement).toBe(within(row).getByRole('button', { name: 'Yes, revoke' })))
+    fireEvent.click(within(row).getByRole('button', { name: 'Yes, revoke' }))
+    await waitFor(() => expect(calls).toContain('DELETE /api/v1/machines/2/key'))
+    await focused(() => row)
+  })
+
+  it('frees the buttons and reloads the list when a key request hangs', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    hangOn('/api/v1/machines', 'POST')
+    await open('/machines')
+    fireEvent.input(await screen.findByLabelText('Machine name'), { target: { value: 'dev-vm' } })
+    const add = screen.getByRole<HTMLButtonElement>('button', { name: 'Add machine' })
+    fireEvent.submit(add.closest('form')!)
+    await waitFor(() => expect(add.disabled).toBe(true))
+    const lists = (): number => calls.filter((c) => c === 'GET /api/v1/machines').length
+    const before = lists()
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(20_000)
+    })
+    expect(add.disabled).toBe(false)
+    expect(screen.getByRole('alert').textContent).toContain('The key may still have been created')
+    expect(lists()).toBe(before + 1)
   })
 
   it('creates a key only once on a double click', async () => {
