@@ -36,6 +36,8 @@ const (
 
 	// Where a download is tried before it takes the client's place.
 	stagedName = ".fleetwork-client.next"
+
+	groupWrite fs.FileMode = 0o020
 )
 
 // The reasons that stay when an update says nothing itself.
@@ -444,7 +446,9 @@ func download(ctx context.Context, env Env, exe, next, version string) error {
 	updater, err := selfupdate.New(
 		selfupdate.WithTargetPath(next),
 		selfupdate.WithAppName("fleetwork-client"),
-		selfupdate.WithFileMode(info.Mode().Perm()),
+		// Its group is still the updater's, which must not get to write to it.
+		// keepOwner gives the permission back.
+		selfupdate.WithFileMode(info.Mode().Perm()&^groupWrite),
 		selfupdate.WithHTTPClient(client),
 	)
 	if err != nil {
@@ -462,7 +466,8 @@ func download(ctx context.Context, env Env, exe, next, version string) error {
 
 // keepOwner gives next the owner and group of exe. The mode alone is not enough:
 // a private client updated by root would no longer run for its user. Where that
-// is not allowed, it fails if somebody would lose access.
+// is not allowed, it fails if somebody would lose access, and leaves another
+// group without the permission to write.
 func keepOwner(exe, next string) error {
 	from, err := os.Stat(exe)
 	if err != nil {
@@ -478,11 +483,16 @@ func keepOwner(exe, next string) error {
 		return errOwner
 	}
 	owner, group := have.Uid != got.Uid, have.Gid != got.Gid
-	if (!owner && !group) || os.Lchown(next, int(have.Uid), int(have.Gid)) == nil {
-		return nil
+	if (owner || group) && os.Lchown(next, int(have.Uid), int(have.Gid)) != nil {
+		if losesAccess(from.Mode(), owner, group) {
+			return errOwner
+		}
+		if group {
+			return nil
+		}
 	}
-	if losesAccess(from.Mode(), owner, group) {
-		return errOwner
+	if from.Mode()&groupWrite != 0 && os.Chmod(next, from.Mode().Perm()) != nil {
+		return errReplace
 	}
 
 	return nil

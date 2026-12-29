@@ -883,6 +883,9 @@ func TestUpdateKeepsTheOwner(t *testing.T) {
 	if err := os.Chown(s.bin, uid, gid); err != nil {
 		t.Skip(err)
 	}
+	if err := os.Chmod(s.bin, 0o770); err != nil { //nolint:gosec // A client that its group may replace.
+		t.Fatal(err)
+	}
 	if out, err := s.update(); err != nil {
 		t.Fatalf("%q %v", out, err)
 	}
@@ -891,8 +894,8 @@ func TestUpdateKeepsTheOwner(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if st, ok := info.Sys().(*syscall.Stat_t); !ok || int(st.Uid) != uid || int(st.Gid) != gid || info.Mode().Perm() != 0o750 {
-		t.Errorf("owner and mode: %+v, want %d:%d", info.Sys(), uid, gid)
+	if st, ok := info.Sys().(*syscall.Stat_t); !ok || int(st.Uid) != uid || int(st.Gid) != gid || info.Mode().Perm() != 0o770 {
+		t.Errorf("owner and mode: %+v, want %d:%d 0770", info.Sys(), uid, gid)
 	}
 }
 
