@@ -516,3 +516,41 @@ func TestDoctorIgnoresReadableFilesWithoutTheServer(t *testing.T) {
 		t.Errorf("warned:\n%s", out)
 	}
 }
+
+func TestDoctorReportsUpdates(t *testing.T) {
+	e := newTestEnv(t, "")
+	srv := doctorServer(t, "1.2.0")
+	if err := SaveConfig(e.env(), Config{URL: srv.URL, Key: testKey}); err != nil {
+		t.Fatal(err)
+	}
+	doctor := func(version string) string {
+		env := e.env()
+		env.Version = version
+		var out bytes.Buffer
+		Doctor(context.Background(), &out, env)
+
+		return out.String()
+	}
+	out := doctor("1.0.0")
+	if !strings.Contains(out, "run: fleetwork-client update") || !strings.Contains(out, "automatic updates are on") ||
+		strings.Contains(out, "last update") {
+		t.Errorf("older client:\n%s", out)
+	}
+	// A suffixed build cannot update itself.
+	if out := doctor("1.0.0-rc1"); !strings.Contains(out, "install the matching release") {
+		t.Errorf("suffixed client:\n%s", out)
+	}
+	if err := SetAutoUpdate(e.env(), false); err != nil {
+		t.Fatal(err)
+	}
+	write(t, e.statePath(), `{"time":"2026-12-29T11:00:00Z","version":"1.2.0","failures":1,"error":"the update failed"}`)
+	out = doctor("1.0.0")
+	if !strings.Contains(out, "automatic updates are off") ||
+		!strings.Contains(out, "last update to 1.2.0 failed: the update failed") {
+		t.Errorf("failed update:\n%s", out)
+	}
+	// Installed by other means since.
+	if out := doctor("1.2.0"); strings.Contains(out, "last update") {
+		t.Errorf("updated client:\n%s", out)
+	}
+}

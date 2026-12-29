@@ -61,3 +61,52 @@ func TestConfigureRejects(t *testing.T) {
 		}
 	}
 }
+
+func TestConfigureAutoUpdate(t *testing.T) {
+	e := newTestEnv(t, "")
+	if err := SetAutoUpdate(e.env(), false); err == nil || !strings.Contains(err.Error(), "--url") {
+		t.Fatalf("without a configuration: %v", err)
+	}
+	configure := func() {
+		t.Helper()
+		if err := Configure(e.env(), "https://fw.example.test", testKey, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	expect := func(want bool) {
+		t.Helper()
+		c, err := LoadConfig(e.env())
+		if err != nil || c.autoUpdate() != want || c.Key != testKey {
+			t.Errorf("auto-update %v, %v, want %v", c.autoUpdate(), err, want)
+		}
+	}
+	configure()
+	expect(true)
+	for _, on := range []bool{false, true, false} {
+		if err := SetAutoUpdate(e.env(), on); err != nil {
+			t.Fatal(err)
+		}
+		expect(on)
+		configure() // a new key keeps the choice
+		expect(on)
+	}
+}
+
+// A hand-edited switch must not stop the reports.
+func TestInvalidAutoUpdate(t *testing.T) {
+	for value, want := range map[string]bool{
+		`true`: true, `false`: false, `"off"`: false, `"true"`: false, `0`: false, `null`: false, `{}`: false,
+	} {
+		srv := newFakeServer(t)
+		e := newTestEnv(t, "")
+		write(t, ConfigPath(e.env()), `{"url":"`+srv.URL+`","key":"`+testKey+`","auto_update":`+value+`}`)
+		c, err := LoadConfig(e.env())
+		if err != nil || c.autoUpdate() != want {
+			t.Errorf("%s: %v %v", value, c.autoUpdate(), err)
+		}
+		e.run(t, "claude", false, payload(t, map[string]any{"hook_event_name": "Stop"}))
+		if srv.count() != 1 {
+			t.Errorf("%s: nothing was reported", value)
+		}
+	}
+}

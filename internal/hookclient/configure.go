@@ -10,6 +10,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"unicode"
 )
@@ -18,6 +19,13 @@ import (
 type Config struct {
 	URL string `json:"url"`
 	Key string `json:"key"`
+	// AutoUpdate is kept as written: a bad value must not break reporting.
+	AutoUpdate json.RawMessage `json:"auto_update,omitempty"`
+}
+
+// autoUpdate is on unless it was never saved, and off for any other value.
+func (c Config) autoUpdate() bool {
+	return len(c.AutoUpdate) == 0 || string(c.AutoUpdate) == "true"
 }
 
 // ConfigPath is where the configuration lives, or "" without a home directory.
@@ -59,6 +67,7 @@ func SaveConfig(env Env, c Config) error {
 }
 
 // Configure saves the server address and key; the key "-" is read from stdin.
+// The saved choice about automatic updates stays.
 func Configure(env Env, serverURL, key string, stdin io.Reader) error {
 	if key == "-" {
 		line, err := bufio.NewReader(stdin).ReadString('\n')
@@ -71,6 +80,20 @@ func Configure(env Env, serverURL, key string, stdin io.Reader) error {
 	if err := c.check(); err != nil {
 		return err
 	}
+	// Without a readable file there is no choice to keep.
+	old, _ := LoadConfig(env)
+	c.AutoUpdate = old.AutoUpdate
+
+	return SaveConfig(env, c)
+}
+
+// SetAutoUpdate switches automatic updates in the saved configuration.
+func SetAutoUpdate(env Env, on bool) error {
+	c, err := LoadConfig(env)
+	if err != nil {
+		return errors.New("there is no valid configuration yet; run configure with --url and --key")
+	}
+	c.AutoUpdate = json.RawMessage(strconv.FormatBool(on))
 
 	return SaveConfig(env, c)
 }

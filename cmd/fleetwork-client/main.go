@@ -18,10 +18,16 @@ import (
 // version is set with -ldflags "-X main.version=1.2.3".
 var version = "dev"
 
+// releases is where updates are downloaded from. Only a build can change it.
+var releases = "https://git.skobk.in/skobkin/fleetwork/releases/download"
+
 const usage = `usage: fleetwork-client <command>
 
   configure --url <server> --key <key|->  save the server address and machine key
+            [--auto-update on|off]        may also be given alone
   doctor                                  check the connection and the setup
+  update                                  update the client to the server's version
+  version                                 print the version
   hook claude|codex [plan]                used by the plugin's hooks`
 
 func main() {
@@ -31,7 +37,7 @@ func main() {
 }
 
 func run(args []string, stdin io.Reader, stdout, stderr io.Writer, getenv func(string) string) int {
-	env := hookclient.Env{Getenv: getenv, Version: version}
+	env := hookclient.Env{Getenv: getenv, Version: version, Releases: releases}
 	command := ""
 	if len(args) > 0 {
 		command, args = args[0], args[1:]
@@ -50,6 +56,26 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer, getenv func(s
 		}
 
 		return hookclient.Doctor(context.Background(), stdout, env)
+	case "update":
+		// The form the hooks start: it has no one to talk to.
+		if len(args) == 2 && args[0] == "--background" {
+			hookclient.BackgroundUpdate(context.Background(), env, args[1])
+
+			return 0
+		}
+		if len(args) != 0 {
+			err = errors.New(usage)
+
+			break
+		}
+		err = hookclient.Update(context.Background(), stdout, env)
+	case "version":
+		if len(args) != 0 {
+			err = errors.New(usage)
+
+			break
+		}
+		_, err = fmt.Fprintln(stdout, version)
 	default:
 		err = errors.New(usage)
 	}
@@ -82,13 +108,30 @@ func configure(args []string, stdin io.Reader, stdout io.Writer, env hookclient.
 	flags.SetOutput(io.Discard)
 	url := flags.String("url", "", "")
 	key := flags.String("key", "", "")
+	auto := flags.String("auto-update", "", "")
 	if err := flags.Parse(args); err != nil || flags.NArg() != 0 {
 		return errors.New(usage)
 	}
-	if err := hookclient.Configure(env, *url, *key, stdin); err != nil {
-		return err
+	given := map[string]bool{}
+	flags.Visit(func(f *flag.Flag) { given[f.Name] = true })
+	// Checked before anything is saved.
+	if given["auto-update"] && *auto != "on" && *auto != "off" {
+		return errors.New("--auto-update must be on or off")
 	}
-	_, err := fmt.Fprintf(stdout, "Saved %s\nCheck the setup with: fleetwork-client doctor\n", hookclient.ConfigPath(env))
+	// The switch alone leaves the address and key as they are.
+	if !given["auto-update"] || given["url"] || given["key"] {
+		if err := hookclient.Configure(env, *url, *key, stdin); err != nil {
+			return err
+		}
+	}
+	saved := "Saved " + hookclient.ConfigPath(env)
+	if given["auto-update"] {
+		if err := hookclient.SetAutoUpdate(env, *auto == "on"); err != nil {
+			return err
+		}
+		saved += "\nAutomatic updates are " + *auto
+	}
+	_, err := fmt.Fprintf(stdout, "%s\nCheck the setup with: fleetwork-client doctor\n", saved)
 
 	return err
 }

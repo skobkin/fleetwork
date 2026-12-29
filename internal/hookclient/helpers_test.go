@@ -95,6 +95,11 @@ type testEnv struct {
 	dir  string // the working directory
 	vars map[string]string
 
+	// What the update tests change.
+	releases, executable string
+	client               *http.Client
+	start                func(exe, version string) error
+
 	mu  sync.Mutex
 	now time.Time
 }
@@ -123,9 +128,13 @@ func newTestEnv(t *testing.T, url string) *testEnv {
 
 func (e *testEnv) env() Env {
 	return Env{
-		Getenv:  func(k string) string { return e.vars[k] },
-		Version: "v1.0.0",
-		Dir:     e.dir,
+		Getenv:     func(k string) string { return e.vars[k] },
+		Version:    "v1.0.0",
+		Dir:        e.dir,
+		Releases:   e.releases,
+		client:     e.client,
+		executable: e.executable,
+		start:      e.start,
 		Now: func() time.Time {
 			e.mu.Lock()
 			defer e.mu.Unlock()

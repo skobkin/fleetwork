@@ -32,6 +32,14 @@ type Env struct {
 	// PlanEntry marks the synchronous PreToolUse hook that only matches the
 	// plan tools. The catch-all hook leaves their starts to it.
 	PlanEntry bool
+	// Releases is where the client's releases are downloaded from. Without it
+	// nothing is updated. It is set at build time, never by a setting.
+	Releases string
+
+	// Set only by tests.
+	client     *http.Client
+	executable string
+	start      func(exe, version string) error
 }
 
 func (e Env) now() time.Time {
@@ -86,6 +94,8 @@ func Run(ctx context.Context, harness string, stdin io.Reader, stdout io.Writer,
 	if len(out) > 0 {
 		_, _ = stdout.Write(out)
 	}
+	// Last, so that the answer never waits for it.
+	startUpdate(env, cfg, reply.ServerVersion)
 
 	return 0
 }

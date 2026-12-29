@@ -81,6 +81,7 @@ func Doctor(ctx context.Context, stdout io.Writer, env Env) int {
 	cfg, ok := checkConfig(r, env)
 	if ok {
 		checkServer(ctx, r, env, cfg)
+		checkUpdates(r, env, cfg)
 	}
 	checkClientPath(r, env)
 
@@ -187,7 +188,13 @@ func checkVersions(r *report, client, server string) {
 	case !cok || !sok:
 		r.note("client %s, server %s: cannot compare these versions", client, server)
 	case older(c, s):
-		r.fail("client %s is older than the server %s; install the matching release", client, server)
+		advice := "install the matching release"
+		if _, ok := plain(client); ok {
+			if _, ok := plain(server); ok {
+				advice = "run: fleetwork-client update"
+			}
+		}
+		r.fail("client %s is older than the server %s; %s", client, server, advice)
 	default:
 		r.ok("client %s, server %s", client, server)
 	}
@@ -218,6 +225,23 @@ func older(a, b [3]int) bool {
 	}
 
 	return false
+}
+
+// checkUpdates says whether the client updates itself, and why it last failed.
+func checkUpdates(r *report, env Env, cfg Config) {
+	if cfg.autoUpdate() {
+		r.note("automatic updates are on")
+	} else {
+		r.note("automatic updates are off; turn them on with: fleetwork-client configure --auto-update on")
+	}
+	last := readAttempt(env)
+	own, ok := plain(env.Version)
+	wanted, wok := plain(last.Version)
+	// A client that was updated by other means has nothing to worry about.
+	if last.Error == "" || (ok && wok && !older(own, wanted)) {
+		return
+	}
+	r.warn("last update to %s failed: %s", clip(last.Version), clip(last.Error))
 }
 
 // checkClientPath looks for the client where the hook command does.
