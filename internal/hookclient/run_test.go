@@ -390,3 +390,55 @@ func TestServerFromARepositoryIsNotApproved(t *testing.T) {
 		}
 	}
 }
+
+// The server is trusted with little: it cannot block a stop twice or fill the
+// agent's context.
+func TestRepliesAreLimited(t *testing.T) {
+	srv := newFakeServer(t)
+	env := newTestEnv(t, srv.URL)
+	srv.answer(200, `{"block":"again"}`)
+	for _, harness := range []string{"claude", "codex"} {
+		if out := env.run(t, harness, false, fixture(t, harness, "Stop-active")); out != "" {
+			t.Errorf("%s blocked an active stop: %q", harness, out)
+		}
+	}
+
+	reply := func(event string, sent hookproto.Reply) (context, reason string) {
+		b, err := json.Marshal(sent)
+		if err != nil {
+			t.Fatal(err)
+		}
+		srv.answer(200, string(b))
+		var got struct {
+			H struct {
+				Context string `json:"additionalContext"`
+			} `json:"hookSpecificOutput"`
+			Reason string `json:"reason"`
+		}
+		out := env.run(t, "claude", false, payload(t, map[string]any{"hook_event_name": event}))
+		if err := json.Unmarshal([]byte(out), &got); err != nil {
+			t.Fatalf("%q: %v", out, err)
+		}
+
+		return got.H.Context, got.Reason
+	}
+	for _, c := range []struct{ name, in, want string }{
+		{"at the limit", strings.Repeat("a", 8192), strings.Repeat("a", 8192)},
+		{"over it", strings.Repeat("a", 9000), strings.Repeat("a", 8192)},
+		// The three bytes of € do not fit into the two that are left.
+		{"inside a character", strings.Repeat("a", 8190) + "€€", strings.Repeat("a", 8190)},
+	} {
+		if got, _ := reply("SessionStart", hookproto.Reply{Context: c.in}); got != c.want {
+			t.Errorf("context %s: %d bytes", c.name, len(got))
+		}
+	}
+	for _, c := range []struct{ name, in, want string }{
+		{"at the limit", strings.Repeat("a", 1024), strings.Repeat("a", 1024)},
+		{"over it", strings.Repeat("a", 2000), strings.Repeat("a", 1024)},
+		{"inside a character", strings.Repeat("a", 1023) + "é", strings.Repeat("a", 1023)},
+	} {
+		if _, got := reply("Stop", hookproto.Reply{Block: c.in}); got != c.want {
+			t.Errorf("reason %s: %d bytes", c.name, len(got))
+		}
+	}
+}

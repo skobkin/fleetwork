@@ -18,6 +18,9 @@ const (
 	sendTimeout = 2 * time.Second
 	maxInput    = 32 << 20
 	maxReply    = 64 << 10
+	// What of a reply reaches the agent, whatever the server sends.
+	maxContext = 8 << 10
+	maxReason  = 1 << 10
 )
 
 // Env is what the client takes from its surroundings.
@@ -78,7 +81,7 @@ func Run(ctx context.Context, harness string, stdin io.Reader, stdout io.Writer,
 			out = stampOutput(harness, p)
 		}
 	} else {
-		out = replyOutput(p.event, reply)
+		out = replyOutput(p, reply)
 	}
 	if len(out) > 0 {
 		_, _ = stdout.Write(out)

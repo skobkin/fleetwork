@@ -3,6 +3,7 @@ package hookclient
 import (
 	"bytes"
 	"encoding/json"
+	"unicode/utf8"
 
 	"fleetwork/internal/hookproto"
 )
@@ -32,13 +33,15 @@ func encode(v any) ([]byte, error) {
 }
 
 // replyOutput passes on the server's reply where the event can carry it.
-func replyOutput(event string, reply hookproto.Reply) []byte {
+func replyOutput(p hookCall, reply hookproto.Reply) []byte {
+	event := p.event
 	var out hookOutput
 	switch {
-	case event == hookproto.EventStop && reply.Block != "":
-		out = hookOutput{Decision: "block", Reason: reply.Block}
+	// A stop that is already the result of a block must go through.
+	case event == hookproto.EventStop && reply.Block != "" && !p.stopHookActive:
+		out = hookOutput{Decision: "block", Reason: truncate(reply.Block, maxReason)}
 	case reply.Context != "" && takesContext(event):
-		out.Specific = &specificOutput{Event: event, Context: reply.Context}
+		out.Specific = &specificOutput{Event: event, Context: truncate(reply.Context, maxContext)}
 	default:
 		return nil
 	}
@@ -48,6 +51,18 @@ func replyOutput(event string, reply hookproto.Reply) []byte {
 	}
 
 	return b
+}
+
+// truncate cuts s to at most limit bytes without splitting a character.
+func truncate(s string, limit int) string {
+	if len(s) <= limit {
+		return s
+	}
+	for limit > 0 && !utf8.RuneStart(s[limit]) {
+		limit--
+	}
+
+	return s[:limit]
 }
 
 func takesContext(event string) bool {
