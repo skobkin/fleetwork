@@ -67,12 +67,16 @@ type Summary struct {
 	Pinned           bool           `json:"pinned"`
 	Goal             *string        `json:"goal"`
 	Counts           Counts         `json:"counts"`
-	CurrentItem      *string        `json:"current_item"`
-	ItemTexts        []string       `json:"item_texts"`
+	Items            []ItemSummary  `json:"items"`
+	PlanOver         bool           `json:"plan_over"` // goal, counts and items describe an earlier task
+	Finished         bool           `json:"finished"`
+	Planning         bool           `json:"planning"` // in plan mode
+	Command          string         `json:"command"`
 	Badges           []domain.Badge `json:"badges"`
 	Tool             *Tool          `json:"tool"`
 	BackgroundTasks  int            `json:"background_tasks"`
 	Subagents        []Subagent     `json:"subagents"` // running ones; all in a Detail
+	SubagentCount    int            `json:"subagent_count"`
 	ToolCalls        int            `json:"tool_calls"`
 	StartedAt        time.Time      `json:"started_at"`
 	StateSince       time.Time      `json:"state_since"`
@@ -81,11 +85,21 @@ type Summary struct {
 	EndedAt          *time.Time     `json:"ended_at"`
 }
 
+// ItemSummary is one item of the current plan as the overview shows it.
+type ItemSummary struct {
+	ID        string            `json:"id"`
+	Text      string            `json:"text"`
+	Status    domain.ItemStatus `json:"status"`
+	Kind      domain.ItemKind   `json:"kind"`
+	StartedAt *time.Time        `json:"started_at"`
+}
+
 // Item is one plan item.
 type Item struct {
 	ID         string            `json:"id"`
 	Text       string            `json:"text"`
 	Status     domain.ItemStatus `json:"status"`
+	Kind       domain.ItemKind   `json:"kind"`
 	Note       string            `json:"note"`
 	CreatedAt  time.Time         `json:"created_at"`
 	ChangedAt  time.Time         `json:"changed_at"`
@@ -217,10 +231,12 @@ func FromSession(rec domain.SessionRecord, now time.Time) Summary {
 		Machine: MachineRef{ID: s.MachineID, Name: rec.MachineName},
 		Harness: s.Harness, HarnessSessionID: s.HarnessSessionID,
 		Project: s.Project, CWD: s.CWD, Branch: s.Branch, Model: s.Model,
-		State: s.State, Unconfirmed: domain.Unconfirmed(s, now), Pinned: domain.Pinned(s, now),
-		ItemTexts: []string{}, Badges: append([]domain.Badge{}, domain.Badges(s, now)...),
+		State: s.State, Unconfirmed: domain.Unconfirmed(s), Pinned: domain.Pinned(s, now),
+		Items: []ItemSummary{}, Badges: append([]domain.Badge{}, domain.Badges(s)...),
+		Finished: domain.Finished(s), Planning: s.PlanMode, Command: s.Command,
 		BackgroundTasks: s.BackgroundTasks,
 		Subagents:       subagents(s.Subagents, true),
+		SubagentCount:   len(s.Subagents),
 		ToolCalls:       s.ToolCalls,
 		StartedAt:       s.StartedAt, LastChangeAt: s.LastChangeAt, StateSince: s.StateSince, LastActivityAt: s.LastEventAt, EndedAt: s.EndedAt,
 	}
@@ -230,11 +246,11 @@ func FromSession(rec domain.SessionRecord, now time.Time) Summary {
 	if p := s.Plan; p != nil {
 		out.Goal = &p.Goal
 		out.Counts = Counts(p.Counts())
+		out.PlanOver = p.Rearmed
 		for _, it := range p.Items {
-			out.ItemTexts = append(out.ItemTexts, it.Text)
-			if out.CurrentItem == nil && it.Status == domain.ItemInProgress {
-				out.CurrentItem = &it.Text
-			}
+			out.Items = append(out.Items, ItemSummary{
+				ID: it.ID, Text: it.Text, Status: it.Status, Kind: it.Kind, StartedAt: it.StartedAt,
+			})
 		}
 	}
 
@@ -252,7 +268,7 @@ func FromDetail(d domain.SessionDetail, now time.Time) Detail {
 		}
 		for _, it := range p.Items {
 			plan.Items = append(plan.Items, Item{
-				ID: it.ID, Text: it.Text, Status: it.Status, Note: it.Note,
+				ID: it.ID, Text: it.Text, Status: it.Status, Kind: it.Kind, Note: it.Note,
 				CreatedAt: it.CreatedAt, ChangedAt: it.ChangedAt, StartedAt: it.StartedAt, FinishedAt: it.FinishedAt,
 			})
 		}

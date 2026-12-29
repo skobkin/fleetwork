@@ -540,7 +540,7 @@ func TestClockSetBackKeepsTheDirectory(t *testing.T) {
 func TestSweepQuiet(t *testing.T) {
 	r := in(t, StateWorking)
 	r.wait(15*time.Minute - time.Second)
-	if changes := r.sweep(); len(changes) != 0 || Unconfirmed(r.s, r.now) {
+	if changes := r.sweep(); len(changes) != 0 || Unconfirmed(r.s) {
 		t.Fatalf("too early: %+v", changes)
 	}
 	r.wait(time.Second)
@@ -560,8 +560,8 @@ func TestSweepLongRunning(t *testing.T) {
 		start(r)
 		r.wait(15 * time.Minute)
 		r.sweep()
-		if r.s.State != StateWorking || !Unconfirmed(r.s, r.now) {
-			t.Errorf("%s at 15 min: %s unconfirmed=%v", name, r.s.State, Unconfirmed(r.s, r.now))
+		if r.s.State != StateWorking || Unconfirmed(r.s) {
+			t.Errorf("%s at 15 min: %s unconfirmed=%v", name, r.s.State, Unconfirmed(r.s))
 		}
 		r.wait(2*time.Hour - 15*time.Minute - time.Second)
 		r.sweep()
@@ -570,7 +570,7 @@ func TestSweepLongRunning(t *testing.T) {
 		}
 		r.wait(time.Second)
 		r.sweep()
-		if r.s.State != StateQuiet || len(r.s.Tools) != 0 || r.s.BackgroundTasks != 0 || Unconfirmed(r.s, r.now) {
+		if r.s.State != StateQuiet || len(r.s.Tools) != 0 || r.s.BackgroundTasks != 0 || !Unconfirmed(r.s) {
 			t.Errorf("%s at 2 h: %+v", name, r.s)
 		}
 		r.wait(2 * time.Hour)
@@ -585,7 +585,7 @@ func TestSweepSubagentExpiry(t *testing.T) {
 	r.apply(hookproto.EventPostToolUse, agent("a1"), tool("Bash"), use("s1"))
 	r.wait(30*time.Minute - time.Second)
 	r.sweep()
-	if r.s.State != StateWorking || r.s.Subagents[0].EndedAt != nil || !Unconfirmed(r.s, r.now) {
+	if r.s.State != StateWorking || r.s.Subagents[0].EndedAt != nil || Unconfirmed(r.s) {
 		t.Fatalf("running sub-agent: %s %+v", r.s.State, r.s.Subagents[0])
 	}
 	r.wait(time.Second)
@@ -626,7 +626,7 @@ func TestSweepWaiting(t *testing.T) {
 	r.wait(24*time.Hour - time.Second)
 	r.sweep()
 	r.want(StateWaiting)
-	if Unconfirmed(r.s, r.now) {
+	if Unconfirmed(r.s) {
 		t.Error("waiting is not unconfirmed")
 	}
 	r.wait(time.Second)

@@ -43,8 +43,9 @@ func TestSweepAppliesTimeouts(t *testing.T) {
 	w.expect("gone", nil)
 }
 
-// Unconfirmed, Pinned and badges change with time alone.
-func TestSweepNotifiesTimeFlags(t *testing.T) {
+// Giving up silent work makes a session unconfirmed, which must be reported.
+// Pinned changes with time alone.
+func TestSweepNotifiesFlags(t *testing.T) {
 	t.Run("unconfirmed", func(t *testing.T) {
 		w := newWorld(t)
 		m := w.machine("one")
@@ -53,10 +54,12 @@ func TestSweepNotifiesTimeFlags(t *testing.T) {
 		w.notes.all()
 		w.expect("fresh", nil)
 		w.clock.Advance(domain.UnconfirmedAfter)
+		w.expect("still working", nil)
+		w.clock.Advance(domain.LongRunningLimit)
 		w.expect("unconfirmed", changed(id))
 		w.expect("still", nil)
-		if w.only().State != domain.StateWorking {
-			t.Error("state changed")
+		if r := w.only(); r.State != domain.StateQuiet || !domain.Unconfirmed(&r.Session) {
+			t.Errorf("state %s, lost work %v", r.State, r.LostWork)
 		}
 	})
 	t.Run("pinned", func(t *testing.T) {
@@ -68,20 +71,6 @@ func TestSweepNotifiesTimeFlags(t *testing.T) {
 		// No sweep in between: the event itself is the baseline.
 		w.clock.Advance(domain.UnpinAfter)
 		w.expect("unpinned", changed(id))
-		w.expect("still", nil)
-	})
-	t.Run("stale badge", func(t *testing.T) {
-		w := newWorld(t)
-		m := w.machine("one")
-		w.send(m, hookproto.EventPermissionRequest)
-		if _, err := w.svc.SetPlan(context.Background(), m, me, plan("a")); err != nil {
-			t.Fatal(err)
-		}
-		id := w.only().ID
-		w.notes.all()
-		w.expect("fresh", nil)
-		w.clock.Advance(31 * time.Minute)
-		w.expect("stale", changed(id))
 		w.expect("still", nil)
 	})
 }

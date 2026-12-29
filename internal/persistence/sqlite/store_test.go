@@ -123,6 +123,10 @@ func rich(t *testing.T, s *Store, machineID int64) (int64, domain.Session) {
 		apply(hookproto.EventStop, func(e *hookproto.Event) { e.BackgroundTasks = 2 })
 		apply(hookproto.EventPermissionRequest, func(e *hookproto.Event) { e.AgentID, e.Tool = "a1", "Bash" })
 		sess.Reminded = true
+		sess.PromptID, sess.Command, sess.CommandPrompt = "p1", "review", "p0"
+		sess.PlanMode, sess.TurnDone, sess.LostWork = true, true, true
+		sess.Subagents[0].Listed = true
+		sess.Plan.Items[0].Kind = domain.KindCode
 		want = *sess
 		want.Plan = &domain.Plan{}
 		*want.Plan = *sess.Plan
@@ -471,8 +475,57 @@ func TestUpgradeKeepsSessions(t *testing.T) {
 		t.Errorf("after the upgrade: %+v", got)
 	}
 	var version int
-	if err := s.read.QueryRowContext(ctx, "PRAGMA user_version").Scan(&version); err != nil || version != 2 {
+	if err := s.read.QueryRowContext(ctx, "PRAGMA user_version").Scan(&version); err != nil || version != 3 {
 		t.Errorf("schema version %d, %v", version, err)
+	}
+}
+
+// A database of 0.1.x, with all that a session can own.
+func TestUpgradeFromVersionTwo(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "f.db")
+	db, err := sql.Open("sqlite", dsn(path, true))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var queries []string
+	for _, name := range []string{"0001_init.sql", "0002_began_client_at.sql"} {
+		script, err := migrations.ReadFile("migrations/" + name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		queries = append(queries, string(script))
+	}
+	queries = append(queries,
+		"PRAGMA user_version = 2",
+		"INSERT INTO machines (name, created_at) VALUES ('dev', 1)",
+		`INSERT INTO sessions (machine_id, harness, harness_session_id, cwd, project, branch, model, state,
+			state_since, started_at, last_client_at, main_client_at, last_event_at, last_change_at, ended_at, tools,
+			finished_tools, turn_end_client_at, turn_ended, waits, tool_calls, calls_since_plan, background_tasks,
+			reminded, blocked_this_turn, began_client_at)
+			VALUES (1, 'claude', 's1', '/src/x', 'x', 'main', 'm1', 'quiet', 1, 1, 1, 1, 1, 1, 0, '[]', '[]', 0, 1,
+			'[]', 3, 0, 0, 0, 0, 7)`,
+		`INSERT INTO plans (session_id, number, goal, reason, revision, status, created_at, archived_at, last_item,
+			worked_after, rearmed) VALUES (1, 1, 'g', '', 1, 'current', 1, 0, 1, 1, 1)`,
+		`INSERT INTO items (session_id, plan_number, num, position, item_id, text, status, note, created_at, changed_at,
+			status_at, started_at, finished_at) VALUES (1, 1, 1, 0, 'p1.1', 'a', 'done', '', 1, 1, 1, 0, 1)`,
+		`INSERT INTO subagents (session_id, position, agent_id, type, started_at, last_event_at, ended_at,
+			ended_client_at, last_client_at) VALUES (1, 0, 'a1', 'explore', 1, 1, 0, 0, 1)`,
+	)
+	for _, q := range queries {
+		if _, err := db.ExecContext(ctx, q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	s := openStore(t, path)
+	got := load(t, s, 1, "s1")
+	if got.State != domain.StateQuiet || got.BeganClientAt.IsZero() || got.PromptID != "" || got.Command != "" ||
+		got.PlanMode || got.TurnDone || got.LostWork || !got.Plan.Rearmed || got.Plan.Items[0].Kind != "" ||
+		got.Plan.Items[0].Text != "a" || len(got.Subagents) != 1 || got.Subagents[0].Listed {
+		t.Errorf("after the upgrade: %+v %+v", got, got.Plan)
 	}
 }
 

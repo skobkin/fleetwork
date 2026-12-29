@@ -17,5 +17,14 @@
   "tool_use_id": "toolu_01S1FwuXzQNpRdv6NVoqoer2",
   "notification": "permission_prompt",
   "stop_hook_active": true,
-  "background_tasks": 1
+  "background_tasks": 1,
+  "prompt_id": "c130e249-1857-4018-8414-3b86dd287e63",
+  "command": "code-review",
+  "report": true,
+  "background_agents": [
+    "a11a62e61e5ba7b42"
+  ],
+  "agents_listed": true,
+  "spawned_agent": "a77a1e47a52455ce5",
+  "spawned_background": true
 }

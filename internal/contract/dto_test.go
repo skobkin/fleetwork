@@ -38,7 +38,7 @@ func record(state domain.State) domain.SessionRecord {
 		return domain.Item{
 			ID: "p1." + n, Text: "Step " + n, Status: domain.ItemStatus(status),
 			CreatedAt: ago(50 * time.Minute), ChangedAt: ago(time.Minute), StatusAt: ago(time.Minute),
-			StartedAt: started, FinishedAt: finished,
+			StartedAt: started, FinishedAt: finished, Kind: map[string]domain.ItemKind{"1": "research", "2": "code"}[n],
 		}
 	}
 	plan := &domain.Plan{
@@ -67,7 +67,8 @@ func record(state domain.State) domain.SessionRecord {
 		r.Harness, r.Model, r.Branch = "codex", "gpt-6.3-astra", ""
 	case domain.StateQuiet:
 		r.Plan = plan
-		r.LastEventAt, r.LastChangeAt = ago(20*time.Minute), ago(5*time.Minute)
+		r.LastEventAt, r.LastChangeAt = ago(150*time.Minute), ago(5*time.Minute)
+		r.LostWork = true
 	case domain.StateEnded:
 		r.Plan = plan
 		for i := range r.Plan.Items {
@@ -75,6 +76,47 @@ func record(state domain.State) domain.SessionRecord {
 		}
 		r.EndedAt = ptr(ago(time.Minute))
 	}
+
+	return r
+}
+
+// allDone finishes every item of the record's plan.
+func allDone(r *domain.SessionRecord) {
+	for i := range r.Plan.Items {
+		r.Plan.Items[i].Status, r.Plan.Items[i].FinishedAt = domain.ItemDone, ptr(ago(10*time.Minute))
+	}
+}
+
+// planOver is a later command at work after the plan was finished.
+func planOver() domain.SessionRecord {
+	r := record(domain.StateWorking)
+	allDone(&r)
+	r.Plan.Rearmed, r.Command = true, "code-review"
+
+	return r
+}
+
+// planning has no plan yet and is in plan mode.
+func planning() domain.SessionRecord {
+	r := record(domain.StateWorking)
+	r.Plan, r.PlanMode, r.Subagents = nil, true, nil
+
+	return r
+}
+
+func finished() domain.SessionRecord {
+	r := record(domain.StateQuiet)
+	r.State, r.LostWork, r.TurnDone = domain.StateIdle, false, true
+	allDone(&r)
+
+	return r
+}
+
+// silent has a long tool running and was last heard from long ago.
+func silent() domain.SessionRecord {
+	r := record(domain.StateWorking)
+	r.LastEventAt, r.LastChangeAt = ago(40*time.Minute), ago(40*time.Minute)
+	r.Tools[0].StartedAt, r.Subagents = ago(40*time.Minute), nil
 
 	return r
 }
@@ -134,6 +176,9 @@ func fixtures() map[string]struct {
 			CWD: "/home/dev/src/example", Project: "example", Branch: "main", Model: "claude-sonnet-5-6",
 			PermissionMode: "default", Source: "startup", Tool: "Bash", ToolUseID: "toolu_01S1FwuXzQNpRdv6NVoqoer2",
 			Notification: "permission_prompt", StopHookActive: true, BackgroundTasks: 1,
+			PromptID: "c130e249-1857-4018-8414-3b86dd287e63", Command: "code-review", Report: true,
+			BackgroundAgents: []string{"a11a62e61e5ba7b42"}, AgentsListed: true,
+			SpawnedAgent: "a77a1e47a52455ce5", SpawnedBackground: true,
 		}},
 		"reply_context": {"Reply", hookproto.Reply{Context: domain.SubagentText}},
 		"reply_block":   {"Reply", hookproto.Reply{Block: "Fleetwork items still in progress: p1.2."}},
@@ -150,6 +195,11 @@ func fixtures() map[string]struct {
 		"machines":           {"MachineList", MachineList{Machines: []Machine{vm, FromMachine(machines()[1], "v1.0.0")}}},
 		"machine_key":        {"MachineKey", MachineKey{Machine: vm, Key: "fw_abcd2345_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"}},
 		"problem":            {"Problem", Problem{Type: "about:blank", Title: "Unauthorized", Status: 401, Detail: "sign in first"}},
+	}
+	for name, rec := range map[string]domain.SessionRecord{
+		"plan_over": planOver(), "planning": planning(), "finished": finished(), "silent": silent(),
+	} {
+		out["summary_"+name] = f{"Summary", FromSession(rec, now)}
 	}
 	for _, s := range []domain.State{
 		domain.StateWorking, domain.StateWaiting, domain.StateIdle, domain.StateQuiet, domain.StateEnded,
@@ -206,20 +256,22 @@ func keys(t *testing.T, v any) []string {
 func TestJSONNames(t *testing.T) {
 	d := FromDetail(detail(), now)
 	summary := "id machine harness harness_session_id project cwd branch model state unconfirmed pinned goal counts " +
-		"current_item item_texts badges tool background_tasks subagents tool_calls started_at state_since last_change_at last_activity_at ended_at"
+		"items plan_over finished planning command badges tool background_tasks subagents subagent_count tool_calls " +
+		"started_at state_since last_change_at last_activity_at ended_at"
 	for name, c := range map[string]struct {
 		value any
 		want  string
 	}{
-		"summary":  {FromSession(record(domain.StateIdle), now), summary},
-		"detail":   {d, summary + " plans events"},
-		"counts":   {d.Counts, "total done in_progress blocked pending cancelled"},
-		"machine":  {d.Machine, "id name"},
-		"tool":     {d.Tool, "name started_at"},
-		"subagent": {d.Subagents[0], "id type started_at ended_at"},
-		"plan":     {d.Plans[0], "id goal reason revision status created_at archived_at items"},
-		"item":     {d.Plans[0].Items[0], "id text status note created_at changed_at started_at finished_at"},
-		"event":    {d.Events[0], "id at kind data"},
+		"summary":      {FromSession(record(domain.StateIdle), now), summary},
+		"detail":       {d, summary + " plans events"},
+		"counts":       {d.Counts, "total done in_progress blocked pending cancelled"},
+		"machine":      {d.Machine, "id name"},
+		"tool":         {d.Tool, "name started_at"},
+		"subagent":     {d.Subagents[0], "id type started_at ended_at"},
+		"plan":         {d.Plans[0], "id goal reason revision status created_at archived_at items"},
+		"item":         {d.Plans[0].Items[0], "id text status kind note created_at changed_at started_at finished_at"},
+		"summary item": {d.Items[0], "id text status kind started_at"},
+		"event":        {d.Events[0], "id at kind data"},
 		"Machine": {
 			FromMachine(domain.Machine{}, "dev"),
 			"id name key_prefix created_at last_used_at revoked_at client_version client_outdated open_sessions",
@@ -235,7 +287,8 @@ func TestJSONNames(t *testing.T) {
 
 func TestSummaryRules(t *testing.T) {
 	working := FromSession(record(domain.StateWorking), now)
-	if *working.Goal != "Add login" || *working.CurrentItem != "Step 2" || working.Counts.Total != 3 || working.Counts.Done != 1 {
+	if *working.Goal != "Add login" || working.Items[1].Text != "Step 2" || working.Items[1].Kind != "code" ||
+		working.Items[2].Kind != "" || working.Counts.Total != 3 || working.Counts.Done != 1 || working.SubagentCount != 2 {
 		t.Errorf("plan fields: %+v", working)
 	}
 	if len(working.Subagents) != 1 || len(FromDetail(detail(), now).Subagents) != 2 {
@@ -250,8 +303,24 @@ func TestSummaryRules(t *testing.T) {
 	idle := record(domain.StateIdle)
 	idle.Tools = []domain.ToolInFlight{{ID: "t", Name: "Bash"}}
 	s := FromSession(idle, now)
-	if s.Tool != nil || s.Goal != nil || s.CurrentItem != nil || !slices.Equal(s.Badges, []domain.Badge{domain.BadgeNoPlan}) {
+	if s.Tool != nil || s.Goal != nil || s.Items == nil || len(s.Items) != 0 ||
+		!slices.Equal(s.Badges, []domain.Badge{domain.BadgeNoPlan}) {
 		t.Errorf("idle: %+v", s)
+	}
+	if o := FromSession(planOver(), now); !o.PlanOver || o.Command != "code-review" || o.Goal == nil || len(o.Items) != 3 {
+		t.Errorf("plan over: %+v", o)
+	}
+	if p := FromSession(planning(), now); !p.Planning || p.Finished || len(p.Badges) != 0 {
+		t.Errorf("planning: %+v", p)
+	}
+	if !FromSession(finished(), now).Finished || working.Finished {
+		t.Error("finished is wrong")
+	}
+	if q := FromSession(record(domain.StateQuiet), now); !q.Unconfirmed || q.State != domain.StateQuiet {
+		t.Errorf("lost work: %+v", q)
+	}
+	if FromSession(silent(), now).Unconfirmed {
+		t.Error("working is never unconfirmed")
 	}
 }
 

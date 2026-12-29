@@ -10,6 +10,7 @@ import (
 const (
 	StartText    = "Fleetwork shows your work to the user. For multi-step work, call plan_set (goal + short items) before starting, then plan_update as items start and finish. Set an item to blocked when you need the user. Skip this for questions and trivial edits."
 	ReminderText = "You are doing multi-step work without a Fleetwork plan. Call plan_set with the goal and remaining items, then continue."
+	NoteText     = "Fleetwork still shows your finished plan. If this is multi-step work, call plan_set with the new goal first."
 	SubagentText = "Do not call the Fleetwork plan tools; the main agent owns the plan."
 )
 

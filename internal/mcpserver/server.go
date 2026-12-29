@@ -37,12 +37,15 @@ const (
 
 	statusSchema = `{"type":"string","enum":["pending","in_progress","blocked","done","cancelled"]}`
 
+	kindSchema = `{"type":"string","enum":["research","design","code","test","review","docs","release"]}`
+
 	setSchema = `{"type":"object","properties":{
 "goal":{"type":"string"},
 "items":{"type":"array","items":{"type":"object","properties":{
 "id":{"type":"string","description":"existing id; omit for new"},
 "text":{"type":"string"},
-"status":` + statusSchema + `},"required":["text"]}},
+"status":` + statusSchema + `,
+"kind":` + kindSchema + `},"required":["text"]}},
 "reason":{"type":"string","description":"why revised"}},
 "required":["goal","items"]}`
 
@@ -51,10 +54,13 @@ const (
 "id":{"type":"string"},
 "status":` + statusSchema + `,
 "text":{"type":"string"},
-"note":{"type":"string"}},"required":["id"]}},
+"note":{"type":"string"},
+"kind":` + kindSchema + `},"required":["id"]}},
 "add":{"type":"array","items":{"type":"object","properties":{
 "text":{"type":"string"},
-"after_id":{"type":"string"}},"required":["text"]}}}}`
+"after_id":{"type":"string"},
+"kind":` + kindSchema + `},"required":["text"]}},
+"goal":{"type":"string"}}}`
 )
 
 const notSaved = "Fleetwork could not save the plan."

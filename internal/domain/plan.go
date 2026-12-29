@@ -50,9 +50,9 @@ type Plan struct {
 	Items      []Item // in display order
 	LastItem   int    // the highest item number used
 
-	// Set while every item is done or cancelled.
-	WorkedAfter bool // the main agent went on working
-	Rearmed     bool // a new turn began, so the reminder may fire again
+	// Rearmed is set while every item is done or cancelled and a prompt has
+	// come since: the plan is over and the reminder may fire again.
+	Rearmed bool
 }
 
 // Item is one step of a plan.
@@ -61,12 +61,37 @@ type Item struct {
 	ID         string // "p<plan>.<num>"
 	Text       string
 	Status     ItemStatus
+	Kind       ItemKind // empty when the agent gave none
 	Note       string
 	CreatedAt  time.Time
 	ChangedAt  time.Time
 	StatusAt   time.Time // when the status last changed
 	StartedAt  *time.Time
 	FinishedAt *time.Time
+}
+
+// ItemKind is what sort of work an item is.
+type ItemKind string
+
+// Item kinds.
+const (
+	KindResearch ItemKind = "research"
+	KindDesign   ItemKind = "design"
+	KindCode     ItemKind = "code"
+	KindTest     ItemKind = "test"
+	KindReview   ItemKind = "review"
+	KindDocs     ItemKind = "docs"
+	KindRelease  ItemKind = "release"
+)
+
+// itemKind drops an unknown value: it is not worth refusing a call over.
+func itemKind(value string) ItemKind {
+	switch k := ItemKind(value); k {
+	case KindResearch, KindDesign, KindCode, KindTest, KindReview, KindDocs, KindRelease:
+		return k
+	default:
+		return ""
+	}
 }
 
 // Counts summarises a plan. Total leaves out cancelled items.
@@ -110,15 +135,15 @@ func (p *Plan) index(id string) int {
 // settle resets what only applies to a finished plan.
 func (p *Plan) settle() {
 	if !p.Finished() {
-		p.WorkedAfter, p.Rearmed = false, false
+		p.Rearmed = false
 	}
 }
 
-func (p *Plan) newItem(text string, status ItemStatus, now time.Time) Item {
+func (p *Plan) newItem(text string, status ItemStatus, kind ItemKind, now time.Time) Item {
 	p.LastItem++
 	it := Item{
 		Num: p.LastItem, ID: "p" + itoa(p.ID) + "." + itoa(p.LastItem),
-		Text: text, Status: ItemPending, CreatedAt: now, ChangedAt: now, StatusAt: now,
+		Text: text, Status: ItemPending, Kind: kind, CreatedAt: now, ChangedAt: now, StatusAt: now,
 	}
 	if status != "" {
 		it.setStatus(status, now)
@@ -157,10 +182,12 @@ type SetItem struct {
 	ID     string `json:"id,omitempty"`
 	Text   string `json:"text"`
 	Status string `json:"status,omitempty"`
+	Kind   string `json:"kind,omitempty"`
 }
 
-// UpdatePlanInput edits items of the current plan.
+// UpdatePlanInput edits the goal and items of the current plan.
 type UpdatePlanInput struct {
+	Goal    *string      `json:"goal,omitempty"`
 	Updates []ItemUpdate `json:"updates"`
 	Add     []AddItem    `json:"add,omitempty"`
 }
@@ -172,12 +199,14 @@ type ItemUpdate struct {
 	Status string  `json:"status,omitempty"`
 	Text   string  `json:"text,omitempty"`
 	Note   *string `json:"note,omitempty"`
+	Kind   string  `json:"kind,omitempty"`
 }
 
 // AddItem appends an item, or inserts it after AfterID.
 type AddItem struct {
 	Text    string `json:"text"`
 	AfterID string `json:"after_id,omitempty"`
+	Kind    string `json:"kind,omitempty"`
 }
 
 // PlanResult is the outcome of SetPlan or UpdatePlan.
@@ -277,7 +306,7 @@ func SetPlan(s *Session, in SetPlanInput, now time.Time) (PlanResult, error) {
 			s.Archived = append(s.Archived, result.Archived)
 		}
 		for i := range in.Items {
-			it := plan.newItem(texts[i], statuses[i], now)
+			it := plan.newItem(texts[i], statuses[i], itemKind(in.Items[i].Kind), now)
 			plan.Items = append(plan.Items, it)
 			added = append(added, it.ID)
 		}
@@ -327,7 +356,7 @@ func revision(t *transition, old *Plan, in []SetItem, texts []string, statuses [
 	for i, in := range in {
 		j := old.index(in.ID)
 		if j < 0 {
-			it := plan.newItem(texts[i], statuses[i], t.now)
+			it := plan.newItem(texts[i], statuses[i], itemKind(in.Kind), t.now)
 			items = append(items, it)
 			added = append(added, it.ID)
 			t.add(ChangeItemAdded, map[string]string{"id": it.ID})
@@ -337,6 +366,9 @@ func revision(t *transition, old *Plan, in []SetItem, texts []string, statuses [
 		it := old.Items[j]
 		if it.Text != texts[i] {
 			it.Text, it.ChangedAt = texts[i], t.now
+		}
+		if kind := itemKind(in.Kind); kind != "" && kind != it.Kind {
+			it.Kind, it.ChangedAt = kind, t.now
 		}
 		status := statuses[i]
 		// Listing a cancelled item again brings it back.
@@ -371,13 +403,13 @@ func archive(p *Plan, now time.Time) *Plan {
 	return &old
 }
 
-// UpdatePlan changes items of the current plan. It applies everything or
+// UpdatePlan changes the goal and items of the current plan. It applies everything or
 // nothing.
 func UpdatePlan(s *Session, in UpdatePlanInput, now time.Time) (PlanResult, error) {
 	if s.Plan == nil {
 		return PlanResult{}, inputErrorf("this session has no plan yet; call plan_set first")
 	}
-	if len(in.Updates) == 0 && len(in.Add) == 0 {
+	if in.Goal == nil && len(in.Updates) == 0 && len(in.Add) == 0 {
 		return PlanResult{}, inputErrorf("nothing to update")
 	}
 	plan := *s.Plan
@@ -395,6 +427,20 @@ func UpdatePlan(s *Session, in UpdatePlanInput, now time.Time) (PlanResult, erro
 	}
 
 	t := begin(s, now)
+	if in.Goal != nil {
+		goal, err := text("goal", *in.Goal, MaxGoal, true, false)
+		if err != nil {
+			return PlanResult{}, err
+		}
+		if s.Plan.Finished() {
+			return PlanResult{}, inputErrorf("the plan is finished; nothing was changed. Call plan_set to start a new one")
+		}
+		if goal != plan.Goal {
+			plan.Goal = goal
+			plan.Revision++
+			t.add(ChangePlanRevised, map[string]string{"plan": "p" + itoa(plan.ID), "goal": goal})
+		}
+	}
 	for _, u := range in.Updates {
 		if err := known(u.ID); err != nil {
 			return PlanResult{}, err
@@ -419,6 +465,9 @@ func UpdatePlan(s *Session, in UpdatePlanInput, now time.Time) (PlanResult, erro
 			if note != it.Note {
 				it.Note, it.ChangedAt = note, now
 			}
+		}
+		if kind := itemKind(u.Kind); kind != "" && kind != it.Kind {
+			it.Kind, it.ChangedAt = kind, now
 		}
 		if status != "" && it.setStatus(status, now) {
 			t.add(ChangeItem, map[string]string{"id": it.ID, "status": string(status)})
@@ -446,7 +495,7 @@ func UpdatePlan(s *Session, in UpdatePlanInput, now time.Time) (PlanResult, erro
 			}
 			at = plan.index(anchor) + 1
 		}
-		it := plan.newItem(newText, "", now)
+		it := plan.newItem(newText, "", itemKind(a.Kind), now)
 		plan.Items = slices.Insert(plan.Items, at, it)
 		if a.AfterID != "" {
 			last[a.AfterID] = it.ID

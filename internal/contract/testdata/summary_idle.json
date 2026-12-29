@@ -22,14 +22,18 @@
     "pending": 0,
     "cancelled": 0
   },
-  "current_item": null,
-  "item_texts": [],
+  "items": [],
+  "plan_over": false,
+  "finished": false,
+  "planning": false,
+  "command": "",
   "badges": [
     "no_plan"
   ],
   "tool": null,
   "background_tasks": 0,
   "subagents": [],
+  "subagent_count": 0,
   "tool_calls": 23,
   "started_at": "2026-12-29T11:00:00Z",
   "state_since": "2026-12-29T11:59:00Z",

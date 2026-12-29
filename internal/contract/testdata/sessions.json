@@ -24,18 +24,40 @@
         "pending": 0,
         "cancelled": 0
       },
-      "current_item": null,
-      "item_texts": [
-        "Step 1",
-        "Step 2",
-        "Step 3"
+      "items": [
+        {
+          "id": "p1.1",
+          "text": "Step 1",
+          "status": "done",
+          "kind": "research",
+          "started_at": "2026-12-29T11:20:00Z"
+        },
+        {
+          "id": "p1.2",
+          "text": "Step 2",
+          "status": "done",
+          "kind": "code",
+          "started_at": "2026-12-29T11:30:00Z"
+        },
+        {
+          "id": "p1.3",
+          "text": "Step 3",
+          "status": "done",
+          "kind": "",
+          "started_at": null
+        }
       ],
+      "plan_over": false,
+      "finished": false,
+      "planning": false,
+      "command": "",
       "badges": [
         "bulk_ticked"
       ],
       "tool": null,
       "background_tasks": 0,
       "subagents": [],
+      "subagent_count": 0,
       "tool_calls": 23,
       "started_at": "2026-12-29T11:00:00Z",
       "state_since": "2026-12-29T11:59:00Z",

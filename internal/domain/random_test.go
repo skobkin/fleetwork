@@ -52,6 +52,12 @@ func sequence(rng *rand.Rand) []hookproto.Event {
 			c := call{agentID, pick("Bash", "Read", "Agent", hookproto.ToolAskUserQuestion), "t" + itoa(next)}
 			open = append(open, c)
 			emit(hookproto.EventPreToolUse, c.agent, about(c))
+		case r < 30 && agentID != "":
+			emit(hookproto.EventPostToolUse, agentID, func(e *hookproto.Event) { e.Tool = hookproto.ToolSubagentHandback })
+		case r < 32:
+			emit(hookproto.EventPostToolUse, agentID, func(e *hookproto.Event) {
+				e.Tool, e.SpawnedAgent, e.SpawnedBackground = "Agent", pick("a1", "a2"), rng.IntN(2) == 0
+			})
 		case r < 55 && len(open) > 0:
 			i := rng.IntN(len(open))
 			c := open[i]
@@ -76,9 +82,15 @@ func sequence(rng *rand.Rand) []hookproto.Event {
 		case r < 76:
 			emit(hookproto.EventSubagentStop, pick("a1", "a2"), nil)
 		case r < 82:
-			emit(hookproto.EventUserPromptSubmit, "", nil)
+			emit(hookproto.EventUserPromptSubmit, "", func(e *hookproto.Event) { e.Report = rng.IntN(3) == 0 })
 		case r < 89:
-			emit(hookproto.EventStop, "", func(e *hookproto.Event) { e.BackgroundTasks = rng.IntN(5) / 4 })
+			emit(hookproto.EventStop, "", func(e *hookproto.Event) {
+				e.BackgroundTasks = rng.IntN(5) / 4
+				if e.AgentsListed = rng.IntN(2) == 0; e.AgentsListed && rng.IntN(2) == 0 {
+					e.BackgroundTasks++
+					e.BackgroundAgents = []string{pick("a1", "a2", "a3")}
+				}
+			})
 		case r < 93:
 			emit(pick(hookproto.EventInterrupt, hookproto.EventStopFailure), "", nil)
 		case r < 95:
@@ -108,6 +120,8 @@ func violation(s *Session, e hookproto.Event) string {
 		return "an ended session has something in flight"
 	case s.State == StateWorking && s.TurnEnded && s.BackgroundTasks == 0 && !s.running() && len(s.Tools) == 0:
 		return "working although the turn is over and nothing runs"
+	case s.LostWork && (s.State != StateQuiet || s.running() || len(s.Tools) > 0 || s.BackgroundTasks > 0):
+		return "lost work outside a quiet session with nothing running"
 	case e.Event == hookproto.EventPreToolUse && slices.ContainsFunc(s.Waits, func(w Wait) bool {
 		return w.AgentID == e.AgentID && !w.At.IsZero() && e.At.Sub(w.At) >= declinedAfter
 	}):

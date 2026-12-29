@@ -30,7 +30,7 @@ const (
 const (
 	UnconfirmedAfter   = 15 * time.Minute // a working session without a signal
 	LongRunningLimit   = 2 * time.Hour    // a tool or background task in flight
-	SubagentTimeout    = 30 * time.Minute
+	SubagentTimeout    = 30 * time.Minute // LongRunningLimit for a listed one
 	UnpinAfter         = 4 * time.Hour
 	WaitingEndAfter    = 24 * time.Hour
 	clockJumpTolerance = 5 * time.Minute
@@ -51,11 +51,11 @@ const (
 // Kinds of timeline changes.
 const (
 	ChangeSessionStarted  = "session_started" // data: source
-	ChangeState           = "state"           // data: from, to
+	ChangeState           = "state"           // data: from, to and finished
 	ChangeSubagentStarted = "subagent_started"
 	ChangeSubagentEnded   = "subagent_ended"
 	ChangePlanCreated     = "plan_created" // data: plan, goal
-	ChangePlanRevised     = "plan_revised" // data: plan, reason
+	ChangePlanRevised     = "plan_revised" // data: plan and reason, or plan and goal
 	ChangeItem            = "item"         // data: id, status
 	ChangeItemAdded       = "item_added"   // data: id
 	ChangeReminded        = "reminded"
@@ -87,6 +87,9 @@ type Subagent struct {
 	EndedAt       *time.Time
 	EndedClientAt time.Time // client time of its SubagentStop
 	LastClientAt  time.Time // newest client time of its own events
+	// Listed means a stop named it as running in the background: its end will
+	// be reported, so it may be silent for longer.
+	Listed bool
 }
 
 // Session is one agent session on one machine.
@@ -127,6 +130,13 @@ type Session struct {
 	Reminded        bool
 	BlockedThisTurn bool
 
+	PromptID      string // of the last real prompt
+	Command       string // the slash command being worked on
+	CommandPrompt string // the prompt the command came with
+	PlanMode      bool
+	TurnDone      bool // the last stop went through and nothing started since
+	LostWork      bool // quiet because work known to run was given up
+
 	Subagents []Subagent
 	Plan      *Plan   // the current plan
 	Archived  []*Plan // plans replaced since loading, for storage to save
@@ -145,15 +155,18 @@ func ApplyEvent(s *Session, e hookproto.Event, now time.Time) (hookproto.Reply, 
 	}
 	stale := order(s, e)
 	s.LastEventAt = now
+	main := e.AgentID == ""
+	if main && !stale && e.PermissionMode != "" {
+		s.PlanMode = planning(e)
+	}
 	// Compaction starts a session again inside a running one: only activity.
 	began := e.Event == hookproto.EventUserPromptSubmit ||
 		e.Event == hookproto.EventSessionStart && e.Source != "compact"
-	if e.AgentID == "" && began && e.At.After(s.BeganClientAt) {
+	if main && began && e.At.After(s.BeganClientAt) {
 		s.BeganClientAt = e.At
 	}
 
 	var reply hookproto.Reply
-	main := e.AgentID == ""
 	ignored := false
 	switch e.Event {
 	case hookproto.EventPostToolUse, hookproto.EventPostToolUseFailure:
@@ -176,9 +189,17 @@ func ApplyEvent(s *Session, e hookproto.Event, now time.Time) (hookproto.Reply, 
 			s.finishTool(e.ToolUseID)
 		}
 		s.moveOn(e)
+	case hookproto.EventUserPromptExpansion:
+		// Its hook runs beside the prompt's, so it may arrive after the prompt
+		// it belongs to and look stale.
+		if main && e.Command != "" && (!stale || e.PromptID != "" && e.PromptID == s.PromptID) {
+			s.Command, s.CommandPrompt = e.Command, e.PromptID
+		}
 	case hookproto.EventUserPromptSubmit, hookproto.EventStop, hookproto.EventStopFailure, hookproto.EventInterrupt,
 		hookproto.EventSessionEnd:
-		if main && e.At.After(s.TurnEndClientAt) {
+		// A report that arrives during a turn ends nothing.
+		during := e.Event == hookproto.EventUserPromptSubmit && e.Report && !s.TurnEnded
+		if main && !during && e.At.After(s.TurnEndClientAt) {
 			s.TurnEndClientAt = e.At
 		}
 	}
@@ -193,13 +214,15 @@ func ApplyEvent(s *Session, e hookproto.Event, now time.Time) (hookproto.Reply, 
 	default:
 		reply.Block = t.apply(e)
 	}
+	t.endSpawned(e)
 	// A question overtaken by another event is still open, unless its turn is over.
 	late := stale && (e.Event == hookproto.EventNotification || main && e.At.Before(s.TurnEndClientAt) || s.subagentOver(e))
 	if asks(e) && !ignored && !late && s.State != StateEnded && s.addWait(e) {
 		s.StateSince = now
 	}
 	t.resolve()
-	if !stale {
+	// An expansion changes nothing, so it must not make its prompt look stale.
+	if !stale && e.Event != hookproto.EventUserPromptExpansion {
 		s.noteClientTime(e)
 	}
 	// Tool starts are sent in the background, so a late one still counts.
@@ -212,6 +235,8 @@ func ApplyEvent(s *Session, e hookproto.Event, now time.Time) (hookproto.Reply, 
 		reply.Context = startContext(s, e.Source)
 	case e.Event == hookproto.EventSubagentStart:
 		reply.Context = SubagentText
+	case t.note:
+		reply.Context = NoteText
 	case !ignored && t.remind(e):
 		reply.Context = ReminderText
 	}
@@ -285,6 +310,7 @@ type transition struct {
 	since   time.Time
 	ended   *time.Time
 	changes []Change
+	note    bool // the prompt gets NoteText
 }
 
 func begin(s *Session, now time.Time) *transition {
@@ -300,13 +326,20 @@ func (t *transition) add(kind string, data map[string]string) {
 
 func (t *transition) commit(source string) []Change {
 	s := t.s
+	if s.State != StateQuiet {
+		s.LostWork = false
+	}
 	switch {
 	case t.created:
 		started := Change{Kind: ChangeSessionStarted, Data: map[string]string{"source": clip(source)}, At: t.now}
 		t.changes = slices.Insert(t.changes, 0, started)
 		s.LastChangeAt, s.StateSince = t.now, t.now
 	case s.State != t.from:
-		t.add(ChangeState, map[string]string{"from": string(t.from), "to": string(s.State)})
+		data := map[string]string{"from": string(t.from), "to": string(s.State)}
+		if Finished(s) {
+			data["finished"] = "true"
+		}
+		t.add(ChangeState, data)
 		s.LastChangeAt, s.StateSince = t.now, t.now
 	}
 	switch {
@@ -347,19 +380,30 @@ func (t *transition) apply(e hookproto.Event) (block string) {
 		if main && e.Source != "compact" {
 			t.endSubagents(e.At)
 			s.Tools, s.Waits, s.BackgroundTasks, s.BlockedThisTurn, s.TurnEnded = nil, nil, 0, false, true
-			s.State = StateIdle
+			s.State, s.TurnDone = StateIdle, false
 		}
 	case hookproto.EventUserPromptSubmit:
-		if main {
-			t.newTurn(e.At)
+		switch {
+		case !main:
+		case e.Report:
+			t.report()
+		default:
+			t.prompt(e)
 		}
-	case hookproto.EventPreToolUse:
-		t.noteWork(e)
-		t.active(e)
-	case hookproto.EventPostToolUse, hookproto.EventPostToolUseFailure, hookproto.EventPermissionDenied:
-		t.noteWork(e)
-		t.active(e)
+	case hookproto.EventPreToolUse, hookproto.EventPostToolUse, hookproto.EventPostToolUseFailure,
+		hookproto.EventPermissionDenied:
+		// Any tool event shows the agent got its answer to an unnamed question.
+		s.answerUnnamed(e.AgentID)
+		if handsBack(e) {
+			t.endSubagent(e.AgentID, e.At)
+			t.settle()
+		} else {
+			t.active(e)
+		}
 	case hookproto.EventPermissionRequest:
+		if main {
+			s.TurnDone = false
+		}
 		t.touchSubagent(e, true)
 	case hookproto.EventSubagentStart:
 		if !main {
@@ -379,7 +423,7 @@ func (t *transition) apply(e hookproto.Event) (block string) {
 			t.endForeground(e.At)
 			s.clearTools("")
 			s.clearWaits("")
-			s.BackgroundTasks, s.TurnEnded = 0, true
+			s.BackgroundTasks, s.TurnEnded, s.TurnDone = 0, true, false
 			s.State = StateIdle
 			if s.running() {
 				s.State = StateWorking
@@ -404,7 +448,9 @@ func (t *transition) apply(e hookproto.Event) (block string) {
 // order; the session's state stays as it is.
 func (t *transition) applyStale(e hookproto.Event) {
 	switch {
-	case e.AgentID == "" || t.s.State == StateEnded:
+	// A handback older than what its agent did since says nothing, and must
+	// not add it.
+	case e.AgentID == "" || t.s.State == StateEnded || handsBack(e):
 	case e.Event == hookproto.EventSubagentStop:
 		t.endSubagent(e.AgentID, e.At)
 		t.settle()
@@ -413,27 +459,57 @@ func (t *transition) applyStale(e hookproto.Event) {
 	}
 }
 
-func (t *transition) newTurn(clientAt time.Time) {
+// prompt starts the turn of a prompt the user sent.
+func (t *transition) prompt(e hookproto.Event) {
 	s := t.s
-	s.BlockedThisTurn, s.TurnEnded = false, false
-	t.endForeground(clientAt)
+	s.BlockedThisTurn, s.TurnEnded, s.TurnDone = false, false, false
+	t.endForeground(e.At)
 	s.clearTools("")
 	s.clearWaits("")
-	if p := s.Plan; p != nil && p.Finished() {
-		p.WorkedAfter = true
-		if !p.Rearmed {
-			p.Rearmed, s.Reminded, s.CallsSincePlan = true, false, 0
+	if e.PromptID == "" || e.PromptID != s.CommandPrompt {
+		s.Command, s.CommandPrompt = "", ""
+	}
+	s.PromptID = e.PromptID
+	if p := s.Plan; p != nil && p.Finished() && !p.Rearmed {
+		p.Rearmed, s.Reminded, s.CallsSincePlan = true, false, 0
+		if !planning(e) {
+			t.note, s.Reminded = true, true
+			t.add(ChangeReminded, map[string]string{})
 		}
 	}
 	s.State = StateWorking
 }
 
-// noteWork records that an agent is using tools: it got its answer to any
-// unnamed question, and the main agent may be working past a finished plan.
-func (t *transition) noteWork(e hookproto.Event) {
-	t.s.answerUnnamed(e.AgentID)
-	if p := t.s.Plan; e.AgentID == "" && p != nil && p.Finished() && !isPlanTool(e.Tool) {
-		p.WorkedAfter = true
+// report handles a background agent's report, which arrives as a prompt: after
+// a turn it starts one, during a turn it is only activity. The user's command
+// and the plan stay as they are, and so do the other sub-agents.
+func (t *transition) report() {
+	s := t.s
+	if s.TurnEnded {
+		s.BlockedThisTurn, s.TurnEnded = false, false
+		s.clearWaits("")
+	}
+	s.State, s.TurnDone = StateWorking, false
+}
+
+// planning reports whether the agent is in plan mode, where it is neither told
+// nor reminded to make a plan.
+func planning(e hookproto.Event) bool { return e.PermissionMode == "plan" }
+
+// handsBack reports whether a sub-agent delivered its report, which ends it.
+func handsBack(e hookproto.Event) bool {
+	return e.Event == hookproto.EventPostToolUse && e.Tool == hookproto.ToolSubagentHandback && e.AgentID != ""
+}
+
+// endSpawned ends the agent a call saw finish, whatever order the call's end
+// arrives in, unless that agent has been heard from since.
+func (t *transition) endSpawned(e hookproto.Event) {
+	if e.Event != hookproto.EventPostToolUse || e.SpawnedAgent == "" || e.SpawnedBackground {
+		return
+	}
+	if a := t.s.subagent(e.SpawnedAgent); a != nil && !a.LastClientAt.After(e.At) {
+		t.endSubagent(e.SpawnedAgent, e.At)
+		t.settle()
 	}
 }
 
@@ -441,7 +517,7 @@ func (t *transition) noteWork(e hookproto.Event) {
 func (t *transition) active(e hookproto.Event) {
 	s := t.s
 	if e.AgentID == "" {
-		s.TurnEnded = false
+		s.TurnEnded, s.TurnDone = false, false
 	} else {
 		t.touchSubagent(e, true)
 	}
@@ -452,7 +528,11 @@ func (t *transition) stop(e hookproto.Event) string {
 	s := t.s
 	s.clearTools("")
 	s.clearWaits("")
-	s.BackgroundTasks, s.TurnEnded = e.BackgroundTasks, true
+	background := e.BackgroundTasks
+	if e.AgentsListed {
+		background = max(0, background-t.takeList(e))
+	}
+	s.BackgroundTasks, s.TurnEnded, s.TurnDone = background, true, false
 	if ids := s.inProgress(); len(ids) > 0 && !e.StopHookActive && !s.BlockedThisTurn &&
 		e.BackgroundTasks == 0 && !s.running() {
 		s.BlockedThisTurn, s.TurnEnded = true, false
@@ -462,6 +542,7 @@ func (t *transition) stop(e hookproto.Event) string {
 
 		return stopText(list)
 	}
+	s.TurnDone = true
 	if s.BackgroundTasks > 0 || s.running() {
 		s.State = StateWorking
 	} else {
@@ -469,6 +550,36 @@ func (t *transition) stop(e hookproto.Event) string {
 	}
 
 	return ""
+}
+
+// takeList brings the sub-agents in line with the background agents a stop
+// lists, and returns how many it lists. Those it leaves out are over, unless
+// heard from after it was sent.
+func (t *transition) takeList(e hookproto.Event) int {
+	s := t.s
+	listed := map[string]bool{}
+	for _, id := range e.BackgroundAgents {
+		listed[id] = true
+	}
+	for _, a := range s.Subagents {
+		if a.EndedAt == nil && !listed[a.ID] && !a.LastClientAt.After(e.At) {
+			t.endSubagent(a.ID, e.At)
+		}
+	}
+	for _, id := range e.BackgroundAgents {
+		a := s.subagent(id)
+		if a == nil {
+			t.addSubagent(id, "")
+			a = s.subagent(id)
+		}
+		// One that ended after the stop was sent stays ended.
+		if a.EndedAt == nil || a.EndedClientAt.Before(e.At) {
+			a.EndedAt, a.LastEventAt = nil, t.now
+		}
+		a.Listed = true
+	}
+
+	return len(listed)
 }
 
 // settle makes a session idle once its turn is over and nothing runs any more.
@@ -484,7 +595,7 @@ func (t *transition) settle() {
 func (t *transition) remind(e hookproto.Event) bool {
 	s := t.s
 	finished := e.Event == hookproto.EventPostToolUse || e.Event == hookproto.EventPostToolUseFailure
-	if !finished || e.AgentID != "" || isPlanTool(e.Tool) || e.PermissionMode == "plan" ||
+	if !finished || e.AgentID != "" || isPlanTool(e.Tool) || planning(e) ||
 		s.Reminded || s.CallsSincePlan < reminderAfter || (s.Plan != nil && !s.Plan.Rearmed) {
 		return false
 	}
@@ -633,15 +744,12 @@ func (t *transition) touchSubagent(e hookproto.Event, revive bool) {
 	}
 	a := s.subagent(e.AgentID)
 	if a == nil {
-		if len(s.Subagents) >= MaxSubagents {
-			// Make room by forgetting the oldest ended one.
-			i := max(0, slices.IndexFunc(s.Subagents, func(a Subagent) bool { return a.EndedAt != nil }))
-			s.Subagents = slices.Delete(s.Subagents, i, i+1)
-		}
-		s.Subagents = append(s.Subagents, Subagent{ID: e.AgentID, Type: clip(e.AgentType), StartedAt: t.now, LastEventAt: t.now})
-		t.add(ChangeSubagentStarted, map[string]string{"id": e.AgentID, "type": clip(e.AgentType)})
+		t.addSubagent(e.AgentID, clip(e.AgentType))
 
 		return
+	}
+	if a.Type == "" { // added by a stop's list
+		a.Type = clip(e.AgentType)
 	}
 	if a.EndedAt != nil {
 		if !revive {
@@ -650,6 +758,17 @@ func (t *transition) touchSubagent(e hookproto.Event, revive bool) {
 		a.EndedAt = nil
 	}
 	a.LastEventAt = t.now
+}
+
+func (t *transition) addSubagent(id, kind string) {
+	s := t.s
+	if len(s.Subagents) >= MaxSubagents {
+		// Make room by forgetting the oldest ended one.
+		i := max(0, slices.IndexFunc(s.Subagents, func(a Subagent) bool { return a.EndedAt != nil }))
+		s.Subagents = slices.Delete(s.Subagents, i, i+1)
+	}
+	s.Subagents = append(s.Subagents, Subagent{ID: id, Type: kind, StartedAt: t.now, LastEventAt: t.now})
+	t.add(ChangeSubagentStarted, map[string]string{"id": id, "type": kind})
 }
 
 func (t *transition) endSubagent(id string, clientAt time.Time) {
@@ -701,15 +820,16 @@ func (t *transition) endForeground(clientAt time.Time) {
 }
 
 // Sweep applies the timeouts that are due at now. It returns changes only for
-// what belongs in the timeline; Unconfirmed, Pinned and Badges also change
-// with time alone.
+// what belongs in the timeline; Pinned also changes with time alone.
 func Sweep(s *Session, now time.Time, idleEnd time.Duration) []Change {
 	if s.State == StateEnded {
 		return nil
 	}
 	s.notAfter(now)
 	t := begin(s, now)
+	calls := len(s.Tools)
 	s.Tools = slices.DeleteFunc(s.Tools, func(tool ToolInFlight) bool { return now.Sub(tool.StartedAt) >= LongRunningLimit })
+	oldTool := len(s.Tools) < calls
 	expired := false
 	for _, a := range s.Subagents {
 		limit := SubagentTimeout
@@ -717,7 +837,7 @@ func Sweep(s *Session, now time.Time, idleEnd time.Duration) []Change {
 		case slices.ContainsFunc(s.Waits, func(w Wait) bool { return w.AgentID == a.ID }):
 			// It is silent because the user has not answered yet.
 			limit = WaitingEndAfter
-		case slices.ContainsFunc(s.Tools, func(tool ToolInFlight) bool { return tool.AgentID == a.ID }):
+		case a.Listed || slices.ContainsFunc(s.Tools, func(tool ToolInFlight) bool { return tool.AgentID == a.ID }):
 			// A long build is not a lost sub-agent.
 			limit = LongRunningLimit
 		}
@@ -726,16 +846,31 @@ func Sweep(s *Session, now time.Time, idleEnd time.Duration) []Change {
 			expired = true
 		}
 	}
+	silent := now.Sub(s.LastEventAt)
+	busy := s.running()
+	// Nothing is left that is known to run.
+	unheard := func() bool {
+		return s.State == StateWorking && !busy && silent >= UnconfirmedAfter && len(s.Tools) == 0 &&
+			(s.BackgroundTasks == 0 || silent >= LongRunningLimit)
+	}
+	// Work given up in silence may still be running or have failed: that is not
+	// the end of a turn, even if the stop has come.
+	lost := oldTool || s.BackgroundTasks > 0 || s.lostListed()
+	quiet := func() { s.State, s.BackgroundTasks, s.LostWork = StateQuiet, 0, lost }
+	if lost && unheard() {
+		quiet()
+	}
 	if expired {
+		// An agent given up only now counts as much.
+		lost = lost || s.lostListed()
+		if lost && unheard() {
+			quiet()
+		}
 		t.settle()
 		t.resolve()
 	}
-
-	silent := now.Sub(s.LastEventAt)
-	busy := s.running()
-	if s.State == StateWorking && !busy && silent >= UnconfirmedAfter && len(s.Tools) == 0 &&
-		(s.BackgroundTasks == 0 || silent >= LongRunningLimit) {
-		s.State, s.BackgroundTasks = StateQuiet, 0
+	if unheard() {
+		quiet()
 	}
 	resting := s.State == StateIdle || s.State == StateQuiet
 	if !busy && (resting && silent >= idleEnd || s.State == StateWaiting && silent >= WaitingEndAfter) {
@@ -743,6 +878,16 @@ func Sweep(s *Session, now time.Time, idleEnd time.Duration) []Change {
 	}
 
 	return t.commit("")
+}
+
+// lostListed reports whether a listed sub-agent was given up for its silence
+// since the session was last heard from.
+func (s *Session) lostListed() bool {
+	return slices.ContainsFunc(s.Subagents, func(a Subagent) bool {
+		// The sweeper's ends have no client time.
+		return a.Listed && a.EndedAt != nil && a.EndedClientAt.IsZero() && a.EndedAt.After(s.LastEventAt) &&
+			a.EndedAt.Sub(a.LastEventAt) >= LongRunningLimit
+	})
 }
 
 // notAfter moves the times that timeouts are measured from back to now. They
@@ -778,10 +923,14 @@ func End(s *Session, now time.Time) []Change {
 	return t.commit("")
 }
 
-// Unconfirmed reports whether a working session has not been heard from for so
-// long that it may be dead.
-func Unconfirmed(s *Session, now time.Time) bool {
-	return s.State == StateWorking && now.Sub(s.LastEventAt) >= UnconfirmedAfter
+// Unconfirmed reports whether work known to run was given up after a long
+// silence, so that nobody knows how it went.
+func Unconfirmed(s *Session) bool { return s.State == StateQuiet && s.LostWork }
+
+// Finished reports whether the agent ended its turn on its own with no plan
+// item left open.
+func Finished(s *Session) bool {
+	return s.TurnDone && s.State == StateIdle && (s.Plan == nil || s.Plan.Finished())
 }
 
 // Pinned reports whether the session belongs on top because it waits for the user.

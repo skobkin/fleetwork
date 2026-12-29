@@ -10,32 +10,30 @@ type Badge string
 
 // Badges.
 const (
-	BadgeNoPlan       Badge = "no_plan"
-	BadgePlanComplete Badge = "plan_complete"
-	BadgeStale        Badge = "stale"
-	BadgeBulkTicked   Badge = "bulk_ticked"
+	BadgeNoPlan         Badge = "no_plan"
+	BadgeLeftInProgress Badge = "left_in_progress"
+	BadgeBulkTicked     Badge = "bulk_ticked"
 )
 
 const (
-	staleAfter = 30 * time.Minute
 	bulkCount  = 3
 	bulkWindow = 5 * time.Second
 )
 
-// Badges lists the badges that apply at now.
-func Badges(s *Session, now time.Time) []Badge {
+// Badges lists the badges that apply.
+func Badges(s *Session) []Badge {
 	p := s.Plan
 	if p == nil {
+		// Plan mode and commands work without a plan.
+		if s.PlanMode || s.Command != "" {
+			return nil
+		}
+
 		return []Badge{BadgeNoPlan}
 	}
 	var badges []Badge
-	if p.Finished() && p.WorkedAfter {
-		badges = append(badges, BadgePlanComplete)
-	}
-	if s.State != StateEnded && slices.ContainsFunc(p.Items, func(it Item) bool {
-		return it.Status == ItemInProgress && now.Sub(it.StatusAt) > staleAfter
-	}) {
-		badges = append(badges, BadgeStale)
+	if (s.State == StateIdle || s.State == StateQuiet) && len(s.inProgress()) > 0 {
+		badges = append(badges, BadgeLeftInProgress)
 	}
 	if bulkTicked(p) {
 		badges = append(badges, BadgeBulkTicked)

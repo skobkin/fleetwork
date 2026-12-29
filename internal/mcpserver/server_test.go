@@ -503,3 +503,43 @@ func TestPlanToolsOverBudget(t *testing.T) {
 		t.Errorf("%v %q", isError, text)
 	}
 }
+
+func TestPlanToolsGoalAndKind(t *testing.T) {
+	s := newServer(t)
+	_, key := s.machine(t, "one")
+	session := s.connect(t, key)
+
+	res, err := session.ListTools(context.Background(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const enum = `"kind":{"enum":["research","design","code","test","review","docs","release"],"type":"string"}`
+	for _, tool := range res.Tools {
+		schema, err := json.Marshal(tool.InputSchema)
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := 1
+		if tool.Name == "plan_update" {
+			want = 2
+			if !strings.Contains(string(schema), `"goal":{"type":"string"}`) {
+				t.Errorf("no goal: %s", schema)
+			}
+		}
+		if got := strings.Count(string(schema), enum); got != want {
+			t.Errorf("%s: kind %d times: %s", tool.Name, got, schema)
+		}
+	}
+
+	// An unknown kind is no reason to refuse a call.
+	text, isError := call(t, session, "plan_set", stamped(map[string]any{
+		"goal": "ship it", "items": []any{map[string]any{"text": "a", "kind": "nonsense"}},
+	}))
+	if isError {
+		t.Fatal(text)
+	}
+	text, isError = call(t, session, "plan_update", stamped(map[string]any{"goal": "ship more"}))
+	if isError || text != "0/1 done" {
+		t.Fatalf("%q %v", text, isError)
+	}
+}

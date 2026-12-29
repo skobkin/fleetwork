@@ -1,0 +1,66 @@
+{
+  "id": 7,
+  "machine": {
+    "id": 2,
+    "name": "dev-vm"
+  },
+  "harness": "claude",
+  "harness_session_id": "270ef77e-4bec-4472-b01a-6d1e0cc02fa9",
+  "project": "example",
+  "cwd": "/home/dev/src/example",
+  "branch": "main",
+  "model": "claude-sonnet-5-6",
+  "state": "working",
+  "unconfirmed": false,
+  "pinned": false,
+  "goal": "Add login",
+  "counts": {
+    "total": 3,
+    "done": 1,
+    "in_progress": 1,
+    "blocked": 0,
+    "pending": 1,
+    "cancelled": 0
+  },
+  "items": [
+    {
+      "id": "p1.1",
+      "text": "Step 1",
+      "status": "done",
+      "kind": "research",
+      "started_at": "2026-12-29T11:20:00Z"
+    },
+    {
+      "id": "p1.2",
+      "text": "Step 2",
+      "status": "in_progress",
+      "kind": "code",
+      "started_at": "2026-12-29T11:30:00Z"
+    },
+    {
+      "id": "p1.3",
+      "text": "Step 3",
+      "status": "pending",
+      "kind": "",
+      "started_at": null
+    }
+  ],
+  "plan_over": false,
+  "finished": false,
+  "planning": false,
+  "command": "",
+  "badges": [],
+  "tool": {
+    "name": "Bash",
+    "started_at": "2026-12-29T11:20:00Z"
+  },
+  "background_tasks": 0,
+  "subagents": [],
+  "subagent_count": 0,
+  "tool_calls": 23,
+  "started_at": "2026-12-29T11:00:00Z",
+  "state_since": "2026-12-29T11:59:00Z",
+  "last_change_at": "2026-12-29T11:20:00Z",
+  "last_activity_at": "2026-12-29T11:20:00Z",
+  "ended_at": null
+}

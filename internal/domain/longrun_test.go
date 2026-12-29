@@ -16,7 +16,7 @@ func TestSubagentWithToolInFlight(t *testing.T) {
 	r.sweep()
 	r.want(StateWorking)
 	r.wantTools("s1")
-	if !r.s.running() || !Unconfirmed(r.s, r.now) {
+	if !r.s.running() || Unconfirmed(r.s) {
 		t.Fatalf("sub-agent with a long build: %+v", r.s.Subagents)
 	}
 	r.wait(90 * time.Minute)
@@ -25,7 +25,10 @@ func TestSubagentWithToolInFlight(t *testing.T) {
 	if r.s.running() {
 		t.Errorf("still running after 2 h: %+v", r.s.Subagents)
 	}
-	r.want(StateIdle)
+	r.want(StateQuiet)
+	if !Unconfirmed(r.s) {
+		t.Error("the build was given up, not finished")
+	}
 }
 
 // A background sub-agent goes on after the main agent's turn.

@@ -21,7 +21,7 @@ const (
 	pruneEvery = time.Hour
 )
 
-// view is what changes about a session with time alone.
+// view is what a sweep may change about a session without touching it.
 type view struct {
 	unconfirmed, pinned bool
 	badges              string
@@ -29,11 +29,11 @@ type view struct {
 
 func viewOf(s *domain.Session, now time.Time) view {
 	var badges strings.Builder
-	for _, b := range domain.Badges(s, now) {
+	for _, b := range domain.Badges(s) {
 		badges.WriteString(string(b) + " ")
 	}
 
-	return view{unconfirmed: domain.Unconfirmed(s, now), pinned: domain.Pinned(s, now), badges: badges.String()}
+	return view{unconfirmed: domain.Unconfirmed(s), pinned: domain.Pinned(s, now), badges: badges.String()}
 }
 
 // Run sweeps and prunes until ctx is cancelled.
