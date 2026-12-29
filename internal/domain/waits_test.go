@@ -133,25 +133,80 @@ func TestWaitsWithoutATool(t *testing.T) {
 	r.want(StateWorking)
 }
 
-func TestTurnChangesAnswerEverything(t *testing.T) {
+// A main turn change answers only the main agent's questions: a background
+// sub-agent goes on and still needs the user.
+func TestMainTurnChangesKeepSubagentQuestions(t *testing.T) {
 	for event, want := range map[string]State{
-		hookproto.EventUserPromptSubmit: StateWorking,
-		hookproto.EventStop:             StateWorking, // the sub-agent still runs
-		hookproto.EventStopFailure:      StateIdle,
-		hookproto.EventInterrupt:        StateIdle,
+		hookproto.EventUserPromptSubmit: StateWaiting,
+		hookproto.EventStop:             StateWaiting,
+		hookproto.EventStopFailure:      StateWaiting,
+		hookproto.EventInterrupt:        StateWaiting,
 		hookproto.EventSessionEnd:       StateEnded,
 	} {
 		r := in(t, StateWorking)
 		r.ask("Bash")
 		r.ask("Bash", agent("a1"))
 		r.apply(event)
-		if r.s.State != want || len(r.s.Waits) != 0 {
+		left := 1
+		if want == StateEnded {
+			left = 0
+		}
+		if r.s.State != want || len(r.s.Waits) != left {
 			t.Errorf("%s: %s %+v", event, r.s.State, r.s.Waits)
 		}
 	}
+
+	// The main agent's own question is answered by each of them.
 	r := in(t, StateWaiting)
+	r.apply(hookproto.EventStop)
+	r.want(StateIdle)
+
+	r = in(t, StateWorking)
+	r.ask("Bash", agent("a1"))
+	r.apply(hookproto.EventSessionStart, source("resume"))
+	r.want(StateIdle)
+
+	r = in(t, StateWaiting)
 	End(r.s, r.now)
 	if len(r.s.Waits) != 0 {
 		t.Errorf("ended: %+v", r.s.Waits)
+	}
+}
+
+func TestSubagentQuestionOutlivesStop(t *testing.T) {
+	setup := func() *rig {
+		r := in(t, StateWorking)
+		mustSet(t, r, "g", "a")
+		mustUpdate(t, r, ItemUpdate{ID: "p1.1", Status: "in_progress"})
+		r.apply(hookproto.EventSubagentStart, agent("a1"))
+		r.pre("Bash", "s1", agent("a1"))
+		r.ask("Bash", agent("a1"))
+
+		return r
+	}
+	r := setup()
+	if reply, _ := r.apply(hookproto.EventStop); reply.Block != "" {
+		t.Errorf("blocked: %q", reply.Block)
+	}
+	r.want(StateWaiting)
+	// Answered, it works on, and the session is idle once it stops.
+	r.post("Bash", "s1", agent("a1"))
+	r.want(StateWorking)
+	r.apply(hookproto.EventSubagentStop, agent("a1"))
+	r.want(StateIdle)
+
+	r = setup()
+	r.apply(hookproto.EventUserPromptSubmit)
+	r.want(StateWaiting)
+	r.post("Bash", "s1", agent("a1"))
+	r.want(StateWorking)
+
+	r = setup()
+	r.apply(hookproto.EventStop)
+	r.wait(24 * time.Hour)
+	r.sweep()
+	r.want(StateEnded)
+	if len(r.s.Waits) != 0 {
+		t.Errorf("waits left: %+v", r.s.Waits)
 	}
 }

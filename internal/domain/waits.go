@@ -80,6 +80,16 @@ func (s *Session) answer(e hookproto.Event) {
 	}
 }
 
+// clearWaits drops the questions of one agent; "" is the main agent.
+func (s *Session) clearWaits(agentID string) {
+	s.Waits = slices.DeleteFunc(s.Waits, func(w Wait) bool { return w.AgentID == agentID })
+}
+
+// asking reports whether an agent has an open question.
+func (s *Session) asking(agentID string) bool {
+	return slices.ContainsFunc(s.Waits, func(w Wait) bool { return w.AgentID == agentID })
+}
+
 // answerUnnamed drops the questions that name no tool: any tool event of the
 // main agent shows it went on.
 func (s *Session) answerUnnamed() {

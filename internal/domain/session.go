@@ -335,9 +335,15 @@ func (t *transition) apply(e hookproto.Event) (block string) {
 		t.touchSubagent(e, true)
 	case hookproto.EventStopFailure, hookproto.EventInterrupt:
 		if main {
-			t.endSubagents(e.At)
+			// A sub-agent with an open question goes on: it still needs the user.
+			for _, a := range s.Subagents {
+				if !s.asking(a.ID) {
+					t.endSubagent(a.ID, e.At)
+				}
+			}
 			s.clearTools("")
-			s.Waits, s.BackgroundTasks, s.TurnEnded = nil, 0, true
+			s.clearWaits("")
+			s.BackgroundTasks, s.TurnEnded = 0, true
 			s.State = StateIdle
 		}
 	case hookproto.EventSessionEnd:
@@ -368,7 +374,7 @@ func (t *transition) newTurn() {
 	s := t.s
 	s.BlockedThisTurn, s.TurnEnded = false, false
 	s.clearTools("")
-	s.Waits = nil
+	s.clearWaits("")
 	if p := s.Plan; p != nil && p.Finished() {
 		p.WorkedAfter = true
 		if !p.Rearmed {
@@ -403,7 +409,8 @@ func (t *transition) active(e hookproto.Event) {
 func (t *transition) stop(e hookproto.Event) string {
 	s := t.s
 	s.clearTools("")
-	s.Waits, s.BackgroundTasks, s.TurnEnded = nil, e.BackgroundTasks, true
+	s.clearWaits("")
+	s.BackgroundTasks, s.TurnEnded = e.BackgroundTasks, true
 	if ids := s.inProgress(); len(ids) > 0 && !e.StopHookActive && !s.BlockedThisTurn &&
 		e.BackgroundTasks == 0 && !s.running() {
 		s.BlockedThisTurn, s.TurnEnded = true, false
@@ -577,7 +584,7 @@ func (t *transition) endSubagent(id string, clientAt time.Time) {
 	at := t.now
 	a.EndedAt, a.EndedClientAt = &at, clientAt
 	t.s.clearTools(id)
-	t.s.Waits = slices.DeleteFunc(t.s.Waits, func(w Wait) bool { return w.AgentID == id })
+	t.s.clearWaits(id)
 	t.add(ChangeSubagentEnded, map[string]string{"id": id})
 }
 
