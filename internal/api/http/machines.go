@@ -88,7 +88,9 @@ func (a api) revokeKey(w http.ResponseWriter, r *http.Request) {
 	}
 	slog.Info("machine key revoked", "machine", id, "ended_sessions", len(ended))
 	if len(ended) > 0 {
-		a.Notify.SessionsRemoved(ended)
+		// Not a removal: by the time this arrives a new key may have brought
+		// a session back.
+		a.Notify.SessionsChanged(ended)
 	}
 	a.Notify.MachinesChanged()
 	w.WriteHeader(http.StatusNoContent)

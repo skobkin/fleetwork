@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -39,6 +40,21 @@ type faulty struct {
 	snapshot func() // runs after the sessions of a snapshot are read
 	err      error
 	record   *sqlite.SessionRecord // returned instead of the stored one
+	after    func()                // runs after one session is read
+	reads    int                   // snapshots read
+}
+
+func (f *faulty) afterRead(after func()) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.after = after
+}
+
+func (f *faulty) snapshots() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+
+	return f.reads
 }
 
 func (f *faulty) big(r *sqlite.SessionRecord) {
@@ -57,6 +73,7 @@ func (f *faulty) ActiveSessions(ctx context.Context) ([]sqlite.SessionRecord, er
 	out, err := f.Store.ActiveSessions(ctx)
 	f.mu.Lock()
 	hook := f.snapshot
+	f.reads++
 	f.mu.Unlock()
 	if hook != nil {
 		hook()
@@ -76,7 +93,15 @@ func (f *faulty) SessionRecord(ctx context.Context, id int64) (sqlite.SessionRec
 		return sqlite.SessionRecord{}, err
 	}
 
-	return f.Store.SessionRecord(ctx, id)
+	out, err := f.Store.SessionRecord(ctx, id)
+	f.mu.Lock()
+	hook := f.after
+	f.mu.Unlock()
+	if hook != nil {
+		hook()
+	}
+
+	return out, err
 }
 
 type setup struct {
@@ -180,6 +205,24 @@ func (s *setup) dial(from string, cookie *http.Cookie) (*websocket.Conn, int, er
 	}
 
 	return conn, status, err
+}
+
+// dialMute connects a client that never answers protocol pings.
+func (s *setup) dialMute() *websocket.Conn {
+	header := http.Header{"Origin": {origin}, "Cookie": {s.cookie.Name + "=" + s.cookie.Value}}
+	conn, res, err := websocket.Dial(s.t.Context(), s.url+"/api/v1/ws", &websocket.DialOptions{
+		HTTPHeader:     header,
+		OnPingReceived: func(context.Context, []byte) bool { return false },
+	})
+	if err != nil {
+		s.t.Fatal(err)
+	}
+	if res.Body != nil {
+		_ = res.Body.Close()
+	}
+	s.t.Cleanup(func() { _ = conn.CloseNow() })
+
+	return conn
 }
 
 func (s *setup) connect() *websocket.Conn {
@@ -442,9 +485,7 @@ func TestReadFailureDisconnects(t *testing.T) {
 	expect(t, conn, contract.TypeSnapshot)
 	s.store.set(nil, errors.New("disk"))
 	s.hub.SessionChanged(1)
-	if _, err := read(t, conn); err == nil || errors.Is(err, context.DeadlineExceeded) {
-		t.Errorf("%v", err)
-	}
+	closedByServer(t, conn)
 }
 
 func TestClose(t *testing.T) {
@@ -452,11 +493,267 @@ func TestClose(t *testing.T) {
 	conn := s.connect()
 	expect(t, conn, contract.TypeSnapshot)
 	s.hub.Close()
-	if _, err := read(t, conn); err == nil {
-		t.Error("still open")
-	}
+	closedByServer(t, conn)
 	late := s.connect()
 	if _, err := read(t, late); websocket.CloseStatus(err) != websocket.StatusInternalError {
 		t.Errorf("%v", err)
+	}
+}
+
+func closedByServer(t *testing.T, conn *websocket.Conn) {
+	t.Helper()
+	if m, err := read(t, conn); err == nil || errors.Is(err, context.DeadlineExceeded) {
+		t.Errorf("not closed: %+v %v", m, err)
+	}
+}
+
+// waitFor spins until a state that another goroutine reaches.
+func waitFor(t *testing.T, what func() bool) {
+	t.Helper()
+	deadline := time.Now().Add(10 * time.Second)
+	for !what() {
+		if time.Now().After(deadline) {
+			t.Fatal("timed out")
+		}
+		runtime.Gosched()
+	}
+}
+
+// A pong that is slow to come must not hold up the changes.
+func TestPongDoesNotBlockDelivery(t *testing.T) {
+	s := newSetup(t)
+	ticks := make(chan time.Time)
+	ws.SetTicker(s.hub, func(time.Duration) (<-chan time.Time, func()) { return ticks, func() {} })
+	ws.SetTimeout(s.hub, time.Minute)
+	conn := s.dialMute()
+	expect(t, conn, contract.TypeSnapshot)
+	ticks <- now
+	expect(t, conn, contract.TypePing)
+	s.hub.MachinesChanged()
+	expect(t, conn, contract.TypeMachinesChanged)
+}
+
+func TestMissingPongCloses(t *testing.T) {
+	s := newSetup(t)
+	ticks := make(chan time.Time)
+	ws.SetTicker(s.hub, func(time.Duration) (<-chan time.Time, func()) { return ticks, func() {} })
+	ws.SetTimeout(s.hub, 200*time.Millisecond)
+	conn := s.dialMute()
+	expect(t, conn, contract.TypeSnapshot)
+	ticks <- now
+	expect(t, conn, contract.TypePing)
+	closedByServer(t, conn)
+}
+
+// A client that stops reading is cut off, not waited for.
+func TestWriteTimeout(t *testing.T) {
+	s := newSetup(t)
+	ws.SetTimeout(s.hub, 200*time.Millisecond)
+	big := sqlite.SessionRecord{MachineName: strings.Repeat("x", 32<<20)}
+	big.ID, big.State = 1, domain.StateIdle
+	s.store.big(&big)
+	s.connect() // never reads
+	waitFor(t, func() bool { return ws.Clients(s.hub) == 1 })
+	s.hub.SessionChanged(big.ID)
+	waitFor(t, func() bool { return ws.Clients(s.hub) == 0 })
+}
+
+func TestLeave(t *testing.T) {
+	s := newSetup(t)
+	conn := s.connect()
+	expect(t, conn, contract.TypeSnapshot)
+	if n := ws.Clients(s.hub); n != 1 {
+		t.Fatalf("%d clients", n)
+	}
+	_ = conn.CloseNow()
+	waitFor(t, func() bool { return ws.Clients(s.hub) == 0 })
+}
+
+// The state is read under the lock that orders the messages; otherwise an
+// older state could be sent after a newer one.
+func TestChangesArriveInOrder(t *testing.T) {
+	s := newSetup(t)
+	id := s.event("one", "UserPromptSubmit")
+	conn := s.connect()
+	expect(t, conn, contract.TypeSnapshot)
+
+	read1, resume := make(chan struct{}), make(chan struct{})
+	var once sync.Once
+	s.store.afterRead(func() {
+		first := false
+		once.Do(func() { first = true })
+		if first {
+			close(read1)
+			<-resume
+		}
+	})
+	var wg sync.WaitGroup
+	wg.Go(func() { s.hub.SessionChanged(id) })
+	<-read1
+	s.event("one", "Stop")
+	second := make(chan struct{})
+	wg.Go(func() {
+		s.hub.SessionChanged(id)
+		close(second)
+	})
+	// A second change that is not held back would overtake the first now.
+	select {
+	case <-second:
+	case <-time.After(200 * time.Millisecond):
+	}
+	close(resume)
+	wg.Wait()
+	for _, want := range []domain.State{domain.StateWorking, domain.StateIdle} {
+		if m := expect(t, conn, contract.TypeSession); m.Session.State != want {
+			t.Errorf("got %s, want %s", m.Session.State, want)
+		}
+	}
+}
+
+// Many browsers reconnecting at once must not read the database once each.
+func TestSimultaneousJoinsShareASnapshot(t *testing.T) {
+	s := newSetup(t)
+	read1, resume := make(chan struct{}), make(chan struct{})
+	var once sync.Once
+	s.store.set(func() {
+		once.Do(func() {
+			close(read1)
+			<-resume
+		})
+	}, nil)
+	const n = 10
+	conns := make(chan *websocket.Conn, n)
+	dial := func() {
+		conn, _, err := s.dial(origin, s.cookie)
+		if err != nil {
+			t.Error(err)
+		}
+		conns <- conn
+	}
+	go dial()
+	<-read1
+	for range n - 1 {
+		go dial()
+	}
+	waitFor(t, func() bool { return ws.Joining(s.hub) == n })
+	close(resume)
+	for range n {
+		expect(t, <-conns, contract.TypeSnapshot)
+	}
+	if got := s.store.snapshots(); got != 1 {
+		t.Errorf("%d reads", got)
+	}
+	// A later client reads again, and so does one after a change.
+	expect(t, s.connect(), contract.TypeSnapshot)
+	if got := s.store.snapshots(); got != 2 {
+		t.Errorf("%d reads", got)
+	}
+}
+
+// A snapshot read before a change must not be given to a client that joins
+// after the change was announced.
+func TestNoStaleSharedSnapshot(t *testing.T) {
+	s := newSetup(t)
+	reads := make(chan struct{})
+	resume := make(chan struct{})
+	var once sync.Once
+	s.store.set(func() {
+		once.Do(func() {
+			close(reads)
+			<-resume
+		})
+	}, nil)
+	conns := make(chan *websocket.Conn, 2)
+	dial := func() {
+		conn, _, err := s.dial(origin, s.cookie)
+		if err != nil {
+			t.Error(err)
+		}
+		conns <- conn
+	}
+	go dial()
+	<-reads
+	id := s.event("new", "UserPromptSubmit")
+	notified := make(chan struct{})
+	go func() {
+		s.hub.SessionChanged(id)
+		close(notified)
+	}()
+	go dial()
+	waitFor(t, func() bool { return ws.Joining(s.hub) == 2 })
+	close(resume)
+	<-notified
+	for range 2 {
+		// Either the snapshot has the session, or a change brings it.
+		conn := <-conns
+		if m := expect(t, conn, contract.TypeSnapshot); len(m.Sessions) == 0 {
+			expect(t, conn, contract.TypeSession)
+		}
+	}
+}
+
+func TestSessionsChanged(t *testing.T) {
+	s := newSetup(t)
+	live, ended := s.event("live", "UserPromptSubmit"), s.event("ended", "SessionEnd")
+	conn := s.connect()
+	expect(t, conn, contract.TypeSnapshot)
+	// A removal reported late must not hide a session that is back.
+	s.hub.SessionsChanged([]int64{live, ended})
+	if m := expect(t, conn, contract.TypeSession); m.Session.ID != live {
+		t.Errorf("%+v", m.Session)
+	}
+	if m := expect(t, conn, contract.TypeSessionRemoved); m.ID != ended {
+		t.Errorf("%+v", m)
+	}
+}
+
+func TestLongListsDisconnect(t *testing.T) {
+	for name, send := range map[string]func(*ws.Hub, []int64){
+		"removed": (*ws.Hub).SessionsRemoved,
+		"changed": (*ws.Hub).SessionsChanged,
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := newSetup(t)
+			conn := s.connect()
+			expect(t, conn, contract.TypeSnapshot)
+			ids := make([]int64, 33)
+			for i := range ids {
+				ids[i] = int64(i + 100)
+			}
+			send(s.hub, ids[:32])
+			for range 32 {
+				expect(t, conn, contract.TypeSessionRemoved)
+			}
+			send(s.hub, ids)
+			closedByServer(t, conn)
+		})
+	}
+}
+
+// Once the session has ended nothing more is sent, not even what was queued.
+func TestNothingAfterSignOut(t *testing.T) {
+	s := newSetup(t)
+	signedOut := make(chan struct{})
+	hub := ws.NewHub(s.store, origin, func(*http.Request) <-chan struct{} { return signedOut }, clock)
+	server := httptest.NewServer(hub)
+	defer server.Close()
+	defer hub.Close()
+	s.url = server.URL
+	big := sqlite.SessionRecord{MachineName: strings.Repeat("x", 32<<20)}
+	big.ID, big.State = 1, domain.StateIdle
+	s.store.big(&big)
+	conn := s.connect()
+	conn.SetReadLimit(64 << 20)
+	expect(t, conn, contract.TypeSnapshot)
+	// The hub is stuck writing this while the rest queues up.
+	hub.SessionChanged(big.ID)
+	waitFor(t, func() bool { return ws.Queued(hub) == 0 })
+	for range 5 {
+		hub.MachinesChanged()
+	}
+	close(signedOut)
+	expect(t, conn, contract.TypeSession)
+	if m, err := read(t, conn); websocket.CloseStatus(err) != ws.CloseSignedOut {
+		t.Errorf("%+v %v", m, err)
 	}
 }

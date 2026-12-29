@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"net/http"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/coder/websocket"
@@ -54,12 +55,21 @@ type Hub struct {
 	watch  func(*http.Request) <-chan struct{}
 	ticker func(time.Duration) (<-chan time.Time, func())
 
+	timeout time.Duration // of a write and of a pong
+
+	// joining counts the connections that want a snapshot. Those waiting
+	// together share one.
+	joining atomic.Int32
+
 	// mu is held from reading the database until the message is queued, so
 	// messages are queued in the order of the states they describe and none
 	// falls between a snapshot and the changes after it.
 	mu      sync.Mutex
 	clients map[*client]struct{}
 	closed  bool
+	// snapshot is kept only while connections wait for it, and only until the
+	// next change is announced.
+	snapshot []byte
 }
 
 // NewHub returns a hub. origin is the public URL of the interface, and watch
@@ -70,7 +80,7 @@ func NewHub(
 ) *Hub {
 	return &Hub{
 		store: store, origin: origin, watch: watch, clock: clock,
-		ticker: newTicker, clients: map[*client]struct{}{},
+		ticker: newTicker, timeout: writeTimeout, clients: map[*client]struct{}{},
 	}
 }
 
@@ -134,66 +144,87 @@ func (h *Hub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				continue
 			default:
 			}
-			if write(ctx, conn, message) != nil {
+			if h.write(ctx, conn, message) != nil {
 				return
 			}
 		case <-ticks:
 			if h.ping(ctx, conn) != nil {
 				return
 			}
+			// Waiting for the pong must not hold up the changes.
+			go h.expectPong(ctx, cancel, conn)
 		}
 	}
 }
 
-func write(ctx context.Context, conn *websocket.Conn, message []byte) error {
-	ctx, cancel := context.WithTimeout(ctx, writeTimeout)
+func (h *Hub) write(ctx context.Context, conn *websocket.Conn, message []byte) error {
+	ctx, cancel := context.WithTimeout(ctx, h.timeout)
 	defer cancel()
 
 	return conn.Write(ctx, websocket.MessageText, message)
 }
 
-// ping sends the message the browser waits for and checks that it still
-// answers.
+// ping sends the message the browser waits for.
 func (h *Hub) ping(ctx context.Context, conn *websocket.Conn) error {
 	message, err := json.Marshal(contract.Ping(h.clock()))
 	if err != nil {
 		return err
 	}
-	if err := write(ctx, conn, message); err != nil {
-		return err
-	}
-	ctx, cancel := context.WithTimeout(ctx, writeTimeout)
-	defer cancel()
 
-	return conn.Ping(ctx)
+	return h.write(ctx, conn, message)
+}
+
+// expectPong checks that the other end still answers and ends the connection
+// if it does not.
+func (h *Hub) expectPong(ctx context.Context, end context.CancelFunc, conn *websocket.Conn) {
+	pingCtx, cancel := context.WithTimeout(ctx, h.timeout)
+	defer cancel()
+	if conn.Ping(pingCtx) != nil {
+		end()
+	}
 }
 
 // join queues the snapshot and subscribes the client.
 func (h *Hub) join(c *client) error {
+	h.joining.Add(1)
 	h.mu.Lock()
 	defer h.mu.Unlock()
+	// The last one waiting takes the snapshot with it.
+	defer func() {
+		if h.joining.Add(-1) == 0 {
+			h.snapshot = nil
+		}
+	}()
 	if h.closed {
 		return errors.New("the hub is closed")
 	}
+	if h.snapshot == nil {
+		message, err := h.readSnapshot()
+		if err != nil {
+			return err
+		}
+		h.snapshot = message
+	}
+	c.send <- h.snapshot
+	h.clients[c] = struct{}{}
+
+	return nil
+}
+
+func (h *Hub) readSnapshot() ([]byte, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), storeTimeout)
 	defer cancel()
 	records, err := h.store.ActiveSessions(ctx)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	now := h.clock()
 	sessions := make([]contract.Summary, 0, len(records))
 	for _, rec := range records {
 		sessions = append(sessions, contract.FromSession(rec, now))
 	}
-	message, err := json.Marshal(contract.Snapshot(now, sessions))
-	if err != nil {
-		return err
-	}
-	c.send <- message
-	h.clients[c] = struct{}{}
 
-	return nil
+	return json.Marshal(contract.Snapshot(now, sessions))
 }
 
 func (h *Hub) leave(c *client) {
@@ -238,6 +269,42 @@ func (h *Hub) dropAll() {
 func (h *Hub) SessionChanged(id int64) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
+	h.changed(id)
+}
+
+// SessionsChanged is SessionChanged for several sessions at once.
+func (h *Hub) SessionsChanged(ids []int64) {
+	h.each(ids, h.changed)
+}
+
+// SessionsRemoved tells the clients that sessions have been deleted.
+func (h *Hub) SessionsRemoved(ids []int64) {
+	h.each(ids, func(id int64) {
+		h.snapshot = nil
+		h.broadcast(contract.SessionRemoved(id))
+	})
+}
+
+// each sends the messages of a list of sessions. A long one would overflow the
+// queues of healthy clients, so they are disconnected instead: the snapshot
+// they get on reconnecting says the same.
+func (h *Hub) each(ids []int64, send func(int64)) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if len(ids) > queued/2 {
+		h.snapshot = nil
+		h.dropAll()
+
+		return
+	}
+	for _, id := range ids {
+		send(id)
+	}
+}
+
+// changed sends one session. h.mu is held.
+func (h *Hub) changed(id int64) {
+	h.snapshot = nil
 	if len(h.clients) == 0 {
 		return
 	}
@@ -257,22 +324,6 @@ func (h *Hub) SessionChanged(id int64) {
 	default:
 		now := h.clock()
 		h.broadcast(contract.SessionMessage(now, contract.FromSession(rec, now)))
-	}
-}
-
-// SessionsRemoved tells the clients that sessions have ended or been deleted.
-func (h *Hub) SessionsRemoved(ids []int64) {
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	// A long list would overflow the queues of healthy clients; a fresh
-	// snapshot says the same.
-	if len(ids) > queued/2 {
-		h.dropAll()
-
-		return
-	}
-	for _, id := range ids {
-		h.broadcast(contract.SessionRemoved(id))
 	}
 }
 

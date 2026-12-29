@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -30,11 +31,11 @@ import (
 const origin = "https://fw.example.com"
 
 type notes struct {
-	removed  []int64
+	changed  []int64
 	machines int
 }
 
-func (n *notes) SessionsRemoved(ids []int64) { n.removed = append(n.removed, ids...) }
+func (n *notes) SessionsChanged(ids []int64) { n.changed = append(n.changed, ids...) }
 func (n *notes) MachinesChanged()            { n.machines++ }
 
 type server struct {
@@ -84,6 +85,9 @@ func newServer(t *testing.T) *server {
 		t.Fatalf("login: %d %s", w.Code, w.Body)
 	}
 	s.cookie = w.Result().Cookies()[0]
+	if s.cookie.Name != "__Host-fleetwork" {
+		t.Fatalf("cookie %s", s.cookie.Name)
+	}
 
 	return s
 }
@@ -142,9 +146,9 @@ func (s *server) event(machine int64, session, name, version string) int64 {
 	return id
 }
 
-func (s *server) addMachine(name string) contract.MachineKey {
+func (s *server) addMachine() contract.MachineKey {
 	s.t.Helper()
-	w := s.do("POST", "/api/v1/machines", "/api/v1/machines", `{"name":"`+name+`"}`)
+	w := s.do("POST", "/api/v1/machines", "/api/v1/machines", `{"name":"laptop"}`)
 	if w.Code != 201 || w.Header().Get("Cache-Control") != "no-store" {
 		s.t.Fatalf("%d %v %s", w.Code, w.Header(), w.Body)
 	}
@@ -179,7 +183,7 @@ func TestMachines(t *testing.T) {
 	if got := list(); got == nil || len(got) != 0 {
 		t.Errorf("%+v", got)
 	}
-	created := s.addMachine("laptop")
+	created := s.addMachine()
 	if !s.works(created.Key) || created.Machine.Name != "laptop" || created.Machine.KeyPrefix == nil || s.notes.machines != 1 {
 		t.Errorf("%+v %d", created.Machine, s.notes.machines)
 	}
@@ -230,8 +234,8 @@ func TestMachines(t *testing.T) {
 	if w := s.do("DELETE", "/api/v1/machines/{id}/key", path, ""); w.Code != 204 {
 		t.Fatalf("%d", w.Code)
 	}
-	if s.works(replaced.Key) || !slices.Equal(s.notes.removed, []int64{open}) || s.notes.machines != before+1 {
-		t.Errorf("%v %d", s.notes.removed, s.notes.machines)
+	if s.works(replaced.Key) || !slices.Equal(s.notes.changed, []int64{open}) || s.notes.machines != before+1 {
+		t.Errorf("%v %d", s.notes.changed, s.notes.machines)
 	}
 	if m := list()[0]; m.KeyPrefix != nil || m.RevokedAt == nil || m.OpenSessions != 0 {
 		t.Errorf("%+v", m)
@@ -261,7 +265,7 @@ func TestSessions(t *testing.T) {
 	if got := list(""); got.Sessions == nil || len(got.Sessions) != 0 || got.NextBefore != nil {
 		t.Errorf("%+v", got)
 	}
-	m := s.addMachine("laptop").Machine.ID
+	m := s.addMachine().Machine.ID
 	var ids []int64
 	for i := range 5 {
 		ids = append(ids, s.event(m, "s"+strconv.Itoa(i), "UserPromptSubmit", "dev"))
@@ -316,7 +320,7 @@ func TestSessions(t *testing.T) {
 
 func TestProtection(t *testing.T) {
 	s := newServer(t)
-	m := s.addMachine("laptop")
+	m := s.addMachine()
 	path := "/api/v1/machines/" + strconv.FormatInt(m.Machine.ID, 10) + "/key"
 	writes := []struct{ method, template, path, body string }{
 		{"POST", "/api/v1/machines", "/api/v1/machines", `{"name":"x"}`},
@@ -363,5 +367,31 @@ func TestStoreFailure(t *testing.T) {
 	_ = s.store.Close()
 	if w := s.do("GET", "/api/v1/me", "/api/v1/me", ""); w.Code != 500 || strings.Contains(w.Body.String(), "sql") {
 		t.Errorf("%d %s", w.Code, w.Body)
+	}
+}
+
+func TestNoKeyInLogs(t *testing.T) {
+	var logs strings.Builder
+	previous := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug})))
+	defer slog.SetDefault(previous)
+
+	s := newServer(t)
+	created := s.addMachine()
+	path := "/api/v1/machines/" + strconv.FormatInt(created.Machine.ID, 10) + "/key"
+	replaced := decode[contract.MachineKey](t, s.do("POST", "/api/v1/machines/{id}/key", path, ""))
+	s.do("POST", "/api/v1/machines", "/api/v1/machines", `{"name":"laptop"}`)
+	s.do("DELETE", "/api/v1/machines/{id}/key", path, "")
+	_ = s.store.Close()
+	s.do("GET", "/api/v1/machines", "/api/v1/machines", "")
+
+	for _, key := range []string{created.Key, replaced.Key} {
+		secret := key[len(key)-43:]
+		if strings.Contains(logs.String(), secret) {
+			t.Errorf("logged a key: %s", logs.String())
+		}
+	}
+	if !strings.Contains(logs.String(), "machine key replaced") {
+		t.Error("nothing was captured")
 	}
 }

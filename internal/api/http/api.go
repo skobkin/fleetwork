@@ -27,7 +27,7 @@ type Store interface {
 
 // Notifier tells the open web interfaces what a request changed.
 type Notifier interface {
-	SessionsRemoved(ids []int64)
+	SessionsChanged(ids []int64)
 	MachinesChanged()
 }
 
