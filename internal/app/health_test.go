@@ -2,6 +2,7 @@ package app_test
 
 import (
 	"context"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -91,5 +92,48 @@ func TestHealthCheckIsSharedAndKept(t *testing.T) {
 	ask(t.Context())
 	if got := probes.Load(); got != 3 {
 		t.Errorf("%d probes after the answer aged", got)
+	}
+}
+
+// A caller that gives up gets 503 with no failure to show for it, so the log
+// says why, once for each probe.
+func TestSlowHealthProbeIsLoggedOnce(t *testing.T) {
+	messages := make(chan string, 1000)
+	old := slog.Default()
+	slog.SetDefault(slog.New(logged{Handler: slog.DiscardHandler, messages: messages}))
+	t.Cleanup(func() { slog.SetDefault(old) })
+	clock := newClock()
+	a, err := app.New(t.Context(), loadConfig(t, "https://fw.example.com", dbPath(t), password), clock.Now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = a.Close() })
+	release := make(chan struct{})
+	app.SetProbe(a, func(context.Context) error {
+		<-release
+
+		return nil
+	})
+	ask := func(ctx context.Context) {
+		a.Handler().ServeHTTP(httptest.NewRecorder(), httptest.NewRequestWithContext(ctx, "GET", "/healthz", nil))
+	}
+	gone, cancel := context.WithCancel(t.Context())
+	cancel()
+	for range 2 {
+		for range 3 {
+			ask(gone)
+		}
+		release <- struct{}{}
+		ask(t.Context()) // the probe has ended
+		clock.Advance(5 * time.Second)
+	}
+	warnings := 0
+	for len(messages) > 0 {
+		if <-messages == "a health check caller gave up before the probe ended" {
+			warnings++
+		}
+	}
+	if warnings != 2 {
+		t.Errorf("%d warnings for two slow probes", warnings)
 	}
 }

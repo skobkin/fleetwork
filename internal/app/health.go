@@ -25,19 +25,35 @@ type health struct {
 	running chan struct{} // closed when the probe in progress ends
 	at      time.Time     // of the last probe
 	err     error         // its answer
+	warned  bool          // that a caller gave up on the probe in progress
 }
 
 // check returns the latest answer, asking anew once it has aged.
 func (h *health) check(ctx context.Context) error {
+	done := h.refresh(ctx)
 	select {
-	case <-h.refresh(ctx):
+	case <-done:
 	case <-ctx.Done():
+		h.gaveUp(done)
+
 		return ctx.Err()
 	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
 
 	return h.err
+}
+
+// gaveUp leaves a trace of a caller that did not get the answer of the probe
+// behind done: nothing else records its 503. Once a probe, as requests could
+// flood the log.
+func (h *health) gaveUp(done <-chan struct{}) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.running == done && !h.warned {
+		h.warned = true
+		slog.Warn("a health check caller gave up before the probe ended")
+	}
 }
 
 var fresh = func() chan struct{} {
@@ -59,7 +75,7 @@ func (h *health) refresh(ctx context.Context) <-chan struct{} {
 	if age := now.Sub(h.at); !h.at.IsZero() && age >= 0 && age < healthAge {
 		return fresh
 	}
-	h.running = make(chan struct{})
+	h.running, h.warned = make(chan struct{}), false
 	// The probe serves every caller, so it does not end with this one.
 	go h.run(context.WithoutCancel(ctx), now, h.running)
 
