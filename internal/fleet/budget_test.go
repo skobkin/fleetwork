@@ -46,9 +46,8 @@ func TestNewSessionsPerDay(t *testing.T) {
 		w.send(m, hookproto.EventSessionEnd, session(fmt.Sprintf("s%d", i)))
 	}
 	_, err := w.svc.HandleEvent(context.Background(), m, w.event(hookproto.EventSessionStart, session("late")))
-	var spent fleet.SessionBudgetError
-	if !errors.As(err, &spent) || spent.RetryAfter <= 86*time.Second || spent.RetryAfter > 87*time.Second {
-		t.Fatalf("over budget: %v %v", err, spent.RetryAfter)
+	if !errors.Is(err, fleet.ErrSessionBudget) {
+		t.Fatalf("over budget: %v", err)
 	}
 	if got := len(w.sessions()); got != 1 {
 		t.Errorf("%d open sessions", got)
@@ -56,7 +55,8 @@ func TestNewSessionsPerDay(t *testing.T) {
 	// Sessions that exist go on reporting, ended ones too.
 	w.send(m, hookproto.EventStop, session("open"))
 	w.send(m, hookproto.EventUserPromptSubmit, session("s0"))
-	w.clock.Advance(spent.RetryAfter)
+	// A new session every 86.4 s.
+	w.clock.Advance(87 * time.Second)
 	w.send(m, hookproto.EventSessionStart, session("late"))
 }
 

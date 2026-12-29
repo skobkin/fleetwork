@@ -272,3 +272,19 @@ func TestSuccessEndsAPauseInTheRuntimeDirectory(t *testing.T) {
 		t.Error("still paused after a success")
 	}
 }
+
+// The server refuses a new session over the daily budget with a 422; the other
+// sessions of the machine go on reporting.
+func TestRefusedSessionDoesNotHoldBackOthers(t *testing.T) {
+	srv := newFakeServer(t)
+	env := newTestEnv(t, srv.URL)
+	srv.answer(http.StatusUnprocessableEntity, `{"detail":"too many sessions today"}`)
+	env.run(t, "claude", false, payload(t, map[string]any{"session_id": "new", "hook_event_name": "SessionStart"}))
+	env.run(t, "claude", false, payload(t, map[string]any{"session_id": "new"}))
+	srv.answer(http.StatusOK, "{}")
+	before := srv.count()
+	env.run(t, "claude", false, payload(t, map[string]any{"session_id": "old"}))
+	if srv.count() != before+1 || srv.last(t).SessionID != "old" {
+		t.Error("another session was held back")
+	}
+}

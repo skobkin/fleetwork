@@ -6,9 +6,7 @@ import (
 	"errors"
 	"io"
 	"log/slog"
-	"math"
 	"net/http"
-	"strconv"
 
 	httpapi "fleetwork/internal/api/http"
 	"fleetwork/internal/fleet"
@@ -39,14 +37,10 @@ func New(svc *fleet.Service) http.Handler {
 			return
 		}
 		reply, err := svc.HandleEvent(r.Context(), machineID, e)
-		var spent fleet.SessionBudgetError
 		switch {
-		case errors.As(err, &spent):
-			w.Header().Set("Retry-After", strconv.Itoa(max(1, int(math.Ceil(spent.RetryAfter.Seconds())))))
-			httpapi.WriteProblem(w, http.StatusTooManyRequests, err.Error())
 		case errors.Is(err, fleet.ErrInvalidEvent):
 			httpapi.WriteProblem(w, http.StatusBadRequest, err.Error())
-		case errors.Is(err, fleet.ErrTooManySessions):
+		case errors.Is(err, fleet.ErrTooManySessions), errors.Is(err, fleet.ErrSessionBudget):
 			httpapi.WriteProblem(w, http.StatusUnprocessableEntity, err.Error())
 		case errors.Is(err, fleet.ErrMachineRevoked):
 			httpapi.WriteProblem(w, http.StatusUnauthorized, "a valid machine key is required")

@@ -175,7 +175,9 @@ func TestFailures(t *testing.T) {
 	})
 }
 
-func TestSessionBudgetAnswers429(t *testing.T) {
+// A refused registration is a fault of that one event: any other status would
+// make the client hold back the events of the machine's other sessions.
+func TestSessionBudgetAnswers422(t *testing.T) {
 	s := newServer(t)
 	end := func(id string) string {
 		return event(hookproto.EventSessionEnd, func(e *hookproto.Event) { e.SessionID = id })
@@ -186,8 +188,7 @@ func TestSessionBudgetAnswers429(t *testing.T) {
 		}
 	}
 	w := s.post(t, end("late"))
-	// A new token every 86.4 s, rounded up.
-	if w.Code != http.StatusTooManyRequests || w.Header().Get("Retry-After") != "87" {
+	if w.Code != http.StatusUnprocessableEntity || w.Header().Get("Retry-After") != "" {
 		t.Errorf("%d %q %s", w.Code, w.Header().Get("Retry-After"), w.Body)
 	}
 	if w := s.post(t, end("1")); w.Code != http.StatusOK {

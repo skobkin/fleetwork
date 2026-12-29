@@ -104,8 +104,8 @@ func (s *Service) HandleEvent(ctx context.Context, machineID int64, e hookproto.
 		func(sess *domain.Session, now time.Time) (changes []domain.Change, err error) {
 			// Only the event that registers a session counts as a new one.
 			if sess.StartedAt.IsZero() {
-				if wait, ok := s.newSessions.take(machineID, 1, now); !ok {
-					return nil, SessionBudgetError{RetryAfter: wait}
+				if !s.newSessions.take(machineID, 1, now) {
+					return nil, ErrSessionBudget
 				}
 			}
 			reply, changes = domain.ApplyEvent(sess, e, now)
