@@ -40,6 +40,8 @@ type Env struct {
 	client     *http.Client
 	executable string
 	start      func(exe, version string) error
+	// How long a client may take to report its version, instead of the default.
+	versionTimeout time.Duration
 }
 
 func (e Env) now() time.Time {

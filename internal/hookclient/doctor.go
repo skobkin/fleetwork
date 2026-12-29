@@ -229,7 +229,7 @@ func older(a, b [3]int) bool {
 
 // checkUpdates says whether the client updates itself, and why it last failed.
 func checkUpdates(r *report, env Env, cfg Config) {
-	if cfg.autoUpdate() {
+	if cfg.AutoUpdates() {
 		r.note("automatic updates are on")
 	} else {
 		r.note("automatic updates are off; turn them on with: fleetwork-client configure --auto-update on")
@@ -239,6 +239,12 @@ func checkUpdates(r *report, env Env, cfg Config) {
 	wanted, wok := plain(last.Version)
 	// A client that was updated by other means has nothing to worry about.
 	if last.Error == "" || (ok && wok && !older(own, wanted)) {
+		return
+	}
+	// The record is written before an update starts, so it may be under way.
+	if last.Error == unfinished && env.now().Sub(last.Time) < updateTimeout {
+		r.note("an update to %s is running or was interrupted", clip(last.Version))
+
 		return
 	}
 	r.warn("last update to %s failed: %s", clip(last.Version), clip(last.Error))

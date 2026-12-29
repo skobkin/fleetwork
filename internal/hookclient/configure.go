@@ -23,8 +23,9 @@ type Config struct {
 	AutoUpdate json.RawMessage `json:"auto_update,omitempty"`
 }
 
-// autoUpdate is on unless it was never saved, and off for any other value.
-func (c Config) autoUpdate() bool {
+// AutoUpdates reports whether the client updates itself: it does if the choice
+// was never saved, and does not for any saved value but true.
+func (c Config) AutoUpdates() bool {
 	return len(c.AutoUpdate) == 0 || string(c.AutoUpdate) == "true"
 }
 

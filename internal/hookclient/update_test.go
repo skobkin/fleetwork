@@ -47,15 +47,8 @@ func TestMain(m *testing.M) {
 			os.Exit(1)
 		}
 		os.Exit(0)
-	case "replaced":
-		// An update renames a new file over the one that is running.
-		self := os.Args[0]
-		if err := os.Rename(self+".new", self); err != nil {
-			fmt.Fprintln(os.Stderr, err)
-			os.Exit(1)
-		}
-		path, err := ownPath(Env{})
-		fmt.Println(path, err)
+	case "background":
+		BackgroundUpdate(context.Background(), helperEnv(), os.Args[3])
 		os.Exit(0)
 	}
 	os.Exit(2)
@@ -86,7 +79,8 @@ func helperEnv() Env {
 // helper starts the test binary as a client process of the environment e.
 func (e *testEnv) helper(mode string, extra ...string) *exec.Cmd {
 	cmd := exec.Command(os.Args[0])
-	cmd.Env = append(os.Environ(), "FW_TEST_HELPER="+mode)
+	// The race detector would otherwise sleep a second before each exit.
+	cmd.Env = append(os.Environ(), "FW_TEST_HELPER="+mode, "GORACE=atexit_sleep_ms=0")
 	for k, v := range e.vars {
 		cmd.Env = append(cmd.Env, k+"="+v)
 	}
@@ -625,6 +619,9 @@ func TestUpdateFailuresKeepTheClient(t *testing.T) {
 		"no connection": {want: "no connection", offline: true, breakIt: func(t *testing.T, s *updateSetup) {
 			s.releases = "https://" + strings.TrimPrefix(deadURL(t), "http://")
 		}},
+		"unknown certificate": {want: "certificate", offline: true, breakIt: func(_ *testing.T, s *updateSetup) {
+			s.client = &http.Client{}
+		}},
 		"no release host": {want: "no release address", offline: true, breakIt: func(_ *testing.T, s *updateSetup) {
 			s.releases = ""
 		}},
@@ -758,9 +755,7 @@ func TestUpdateSurvivesAKill(t *testing.T) {
 
 		return true
 	}
-	cert := filepath.Join(s.home, "cert.pem")
-	write(t, cert, string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: s.release.Certificate().Raw})))
-	cmd := s.helper("update", "FW_TEST_RELEASES="+s.release.URL, "FW_TEST_CERT="+cert, "FW_TEST_EXE="+s.bin)
+	cmd := s.helper("update", append(s.releaseEnv(t), "FW_TEST_EXE="+s.bin)...)
 	var out bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &out
 	if err := cmd.Start(); err != nil {
@@ -869,40 +864,6 @@ func TestUpdateThroughASymlink(t *testing.T) {
 	}
 }
 
-// A hook that runs while its file is replaced still finds the client.
-func TestOwnPathAfterBeingReplaced(t *testing.T) {
-	if runtime.GOOS != "linux" {
-		t.Skip("reads /proc")
-	}
-	self, err := os.ReadFile(os.Args[0])
-	if err != nil {
-		t.Fatal(err)
-	}
-	dir, err := filepath.EvalSymlinks(t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
-	bin := filepath.Join(dir, "fleetwork-client")
-	for path, content := range map[string][]byte{bin: self, bin + ".new": []byte(script(newVersion))} {
-		if err := os.WriteFile(path, content, 0o700); err != nil {
-			t.Fatal(err)
-		}
-	}
-	cmd := exec.Command(bin)
-	cmd.Env = append(os.Environ(), "FW_TEST_HELPER=replaced")
-	out, err := cmd.CombinedOutput()
-	// Another test's fork can still hold the file open for writing.
-	for i := 0; errors.Is(err, syscall.ETXTBSY) && i < 100; i++ {
-		time.Sleep(10 * time.Millisecond)
-		cmd = exec.Command(bin)
-		cmd.Env = append(os.Environ(), "FW_TEST_HELPER=replaced")
-		out, err = cmd.CombinedOutput()
-	}
-	if err != nil || string(out) != bin+" <nil>\n" {
-		t.Errorf("%q %v", out, err)
-	}
-}
-
 // The harness reads the hook's output to its end, which the update must not
 // hold open.
 func TestHookEndsWhileTheUpdateRuns(t *testing.T) {
@@ -914,6 +875,7 @@ func TestHookEndsWhileTheUpdateRuns(t *testing.T) {
 	write(t, client, `#!/bin/sh
 d=`+dir+`
 echo "$@" > $d/args
+[ -e /proc/$$/fd/0 ] && readlink /proc/$$/fd/0 > $d/stdin
 pwd > $d/cwd
 [ -r /proc/$$/stat ] && cat /proc/$$/stat > $d/stat
 echo $$ > $d/pid
@@ -930,18 +892,10 @@ while [ ! -e $d/release ] && [ $i -lt 600 ]; do sleep 0.05; i=$((i+1)); done
 
 		return err == nil
 	}
-	await := func(name string) {
-		t.Helper()
-		for deadline := time.Now().Add(30 * time.Second); !exists(name); time.Sleep(10 * time.Millisecond) {
-			if time.Now().After(deadline) {
-				t.Fatalf("no %s", name)
-			}
-		}
-	}
 	t.Cleanup(func() {
 		write(t, filepath.Join(dir, "release"), "")
 		if exists("started") {
-			await("finished")
+			await(t, "finished", func() bool { return exists("finished") })
 		}
 	})
 
@@ -955,13 +909,23 @@ while [ ! -e $d/release ] && [ $i -lt 600 ]; do sleep 0.05; i=$((i+1)); done
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := cmd.Start(); err != nil {
+	// A harness may hand the hook a pipe of its own, without close-on-exec.
+	extra, extraEnd, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = extra.Close() }()
+	cmd.ExtraFiles = []*os.File{extraEnd}
+	err = cmd.Start()
+	_ = extraEnd.Close()
+	if err != nil {
 		t.Fatal(err)
 	}
 	read := make(chan string, 1)
 	go func() {
 		out, _ := io.ReadAll(stdout)
 		errOut, _ := io.ReadAll(stderr)
+		_, _ = io.ReadAll(extra)
 		read <- string(out) + "|" + string(errOut)
 	}()
 	select {
@@ -975,8 +939,7 @@ while [ ! -e $d/release ] && [ $i -lt 600 ]; do sleep 0.05; i=$((i+1)); done
 	if err := cmd.Wait(); err != nil {
 		t.Fatal(err)
 	}
-	await("pid")
-	await("started")
+	await(t, "the update to start", func() bool { return exists("started") })
 	if exists("finished") {
 		t.Error("the update did not outlive the hook's output")
 	}
@@ -988,11 +951,291 @@ while [ ! -e $d/release ] && [ $i -lt 600 ]; do sleep 0.05; i=$((i+1)); done
 	if text("args") != "update --background 1.1.0" || text("cwd") != "/" {
 		t.Errorf("args %q in %q", text("args"), text("cwd"))
 	}
+	if runtime.GOOS == "linux" && text("stdin") != os.DevNull {
+		t.Errorf("the update reads from %q", text("stdin"))
+	}
 	// The fields after the command's name: state, parent, group, session.
 	if _, rest, ok := strings.Cut(text("stat"), ") "); ok {
 		pid, _ := strconv.Atoi(text("pid"))
 		if f := strings.Fields(rest); len(f) < 4 || f[3] != strconv.Itoa(pid) {
 			t.Errorf("not in a session of its own: pid %d, %v", pid, f)
 		}
+	}
+}
+
+// releaseEnv is what a helper process needs to download from the release server.
+func (s *updateSetup) releaseEnv(t *testing.T) []string {
+	t.Helper()
+	cert := filepath.Join(s.home, "cert.pem")
+	write(t, cert, string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: s.release.Certificate().Raw})))
+
+	return []string{"FW_TEST_RELEASES=" + s.release.URL, "FW_TEST_CERT=" + cert}
+}
+
+// The client can be replaced by hand or by a build while the release is
+// downloaded.
+func TestUpdateChecksAgainBeforeReplacing(t *testing.T) {
+	for name, c := range map[string]struct {
+		content, want string
+		cleared       bool
+	}{
+		"newer":    {script("1.2.0"), "installed client is not older", true},
+		"the same": {script(newVersion), "installed client is not older", true},
+		"a build":  {script("dev"), "cannot compare", true},
+		"broken":   {"#!/does/not/exist\n", "did not report its version", false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			for _, background := range []bool{false, true} {
+				s := newUpdateSetup(t)
+				s.release.handle = func(_ http.ResponseWriter, r *http.Request) bool {
+					if strings.HasSuffix(r.URL.Path, "checksums.txt") {
+						if err := os.WriteFile(s.bin, []byte(c.content), 0o750); err != nil {
+							t.Error(err)
+						}
+					}
+
+					return false
+				}
+				var got string
+				if background {
+					write(t, s.statePath(), `{"time":"2026-12-29T11:59:00Z","version":"1.1.0","failures":1,"error":"did not finish"}`)
+					BackgroundUpdate(context.Background(), s.env(), newVersion)
+					switch a := s.state(t); {
+					case c.cleared && a != nil, !c.cleared && (a == nil || !strings.Contains(a.Error, c.want)):
+						t.Errorf("in the background: state %+v", a)
+					}
+				} else {
+					out, err := s.update()
+					got = out
+					if err != nil {
+						got += err.Error()
+					}
+					if !strings.Contains(got, c.want) || (err == nil) != c.cleared {
+						t.Errorf("by hand: %q %v", out, err)
+					}
+				}
+				if b, err := os.ReadFile(s.bin); err != nil || string(b) != c.content {
+					t.Errorf("background %v: the client was overwritten: %q %v", background, b, err)
+				}
+				if files := s.files(t); !slices.Equal(files, []string{"fleetwork-client"}) {
+					t.Errorf("background %v: files %v", background, files)
+				}
+			}
+		})
+	}
+}
+
+func TestUpdateKeepsAnInstalledClientThatNeedsNone(t *testing.T) {
+	for _, installed := range []string{"1.2.0", "dev"} {
+		t.Run(installed, func(t *testing.T) {
+			s := newUpdateSetup(t)
+			s.install(t, s.bin, installed)
+			write(t, s.statePath(), `{"time":"2026-12-29T11:59:00Z","version":"1.1.0","failures":1,"error":"did not finish"}`)
+			BackgroundUpdate(context.Background(), s.env(), newVersion)
+			if a := s.state(t); a != nil {
+				t.Errorf("state %+v", a)
+			}
+			if out, err := s.update(); err != nil {
+				t.Errorf("%q %v", out, err)
+			}
+			if len(s.release.asked()) != 0 {
+				t.Errorf("asked %v", s.release.asked())
+			}
+			s.expectClient(t, installed)
+		})
+	}
+}
+
+func TestUpdateGivesUpOnAHangingClient(t *testing.T) {
+	const hangs = "#!/bin/sh\nexec sleep 60\n"
+	for name, c := range map[string]struct {
+		breakIt func(*testing.T, *updateSetup)
+		limit   time.Duration
+		want    string
+	}{
+		"installed": {limit: 100 * time.Millisecond, want: "installed client did not report",
+			breakIt: func(t *testing.T, s *updateSetup) { write(t, s.bin, hangs) }},
+		// The installed client has to answer within the limit here.
+		"downloaded": {limit: 2 * time.Second, want: "downloaded client did not report",
+			breakIt: func(t *testing.T, s *updateSetup) { s.release.publish(t, hangs) }},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := newUpdateSetup(t)
+			c.breakIt(t, s)
+			s.versionTimeout = c.limit
+			before, _ := os.ReadFile(s.bin)
+			start := time.Now()
+			_, err := s.update()
+			if err == nil || !strings.Contains(err.Error(), c.want) {
+				t.Errorf("%v", err)
+			}
+			if took := time.Since(start); took >= versionTimeout {
+				t.Errorf("took %v", took)
+			}
+			if after, _ := os.ReadFile(s.bin); !bytes.Equal(before, after) {
+				t.Errorf("the client changed: %q", after)
+			}
+			if files := s.files(t); !slices.Equal(files, []string{"fleetwork-client"}) {
+				t.Errorf("files %v", files)
+			}
+		})
+	}
+}
+
+// The lock is taken on the opened directory, which needs to be readable.
+func TestUpdateWithoutALock(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root reads anything")
+	}
+	s := newUpdateSetup(t)
+	dir := filepath.Dir(s.bin)
+	if err := os.Chmod(dir, 0o300); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(dir, 0o700) })
+	_, err := s.update()
+	if err == nil || !strings.Contains(err.Error(), "cannot be locked") {
+		t.Errorf("%v", err)
+	}
+	if a := s.state(t); a == nil || !strings.Contains(a.Error, "cannot be locked") {
+		t.Errorf("state %+v", a)
+	}
+	if err := os.Chmod(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if len(s.release.asked()) != 0 {
+		t.Errorf("asked %v", s.release.asked())
+	}
+	s.expectClient(t, "1.0.0")
+}
+
+// copyTestBinary installs the test binary at path.
+func copyTestBinary(t *testing.T, path string) {
+	t.Helper()
+	self, err := os.ReadFile(os.Args[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	mkdir(t, filepath.Dir(path))
+	if err := os.WriteFile(path, self, 0o700); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// await waits for what another process does.
+func await(t *testing.T, what string, done func() bool) {
+	t.Helper()
+	for deadline := time.Now().Add(30 * time.Second); !done(); time.Sleep(10 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatalf("still waiting for %s", what)
+		}
+	}
+}
+
+// Another update may replace a hook's file while it runs. It must still find
+// the client, which is then the new one.
+func TestHookWhoseFileWasReplaced(t *testing.T) {
+	events := newFakeServer(t)
+	events.answer(http.StatusOK, `{"server_version":"1.1.0"}`)
+	e := newTestEnv(t, events.URL)
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	bin, args := filepath.Join(dir, "fleetwork-client"), filepath.Join(dir, "args")
+
+	var cmd *exec.Cmd
+	var stdin io.WriteCloser
+	var out bytes.Buffer
+	// Another test's fork can still hold the file open for writing.
+	await(t, "the hook to start", func() bool {
+		copyTestBinary(t, bin)
+		cmd = e.helper("hook", "FW_TEST_RELEASES=https://releases.invalid")
+		cmd.Path, cmd.Args[0] = bin, bin
+		cmd.Stdout, cmd.Stderr = &out, &out
+		if stdin, err = cmd.StdinPipe(); err != nil {
+			t.Fatal(err)
+		}
+		if err = cmd.Start(); err != nil && !errors.Is(err, syscall.ETXTBSY) {
+			t.Fatal(err)
+		}
+
+		return err == nil
+	})
+	// The hook waits for its input while the file is replaced.
+	write(t, bin+".new", "#!/bin/sh\necho \"$@\" > "+args+".part\nmv "+args+".part "+args+"\n")
+	if err := errors.Join(os.Chmod(bin+".new", 0o700), os.Rename(bin+".new", bin)); err != nil {
+		t.Fatal(err)
+	}
+	_, err = stdin.Write(payload(t, map[string]any{"hook_event_name": "Stop"}))
+	if err := errors.Join(err, stdin.Close(), cmd.Wait()); err != nil || out.Len() != 0 {
+		t.Fatalf("%v %q", err, out.String())
+	}
+	var got []byte
+	await(t, "the new client to be started", func() bool {
+		got, err = os.ReadFile(args)
+
+		return err == nil
+	})
+	if string(got) != "update --background 1.1.0\n" {
+		t.Errorf("args %q", got)
+	}
+}
+
+// inProcessList reports whether any process has text in its command line.
+func inProcessList(text string) bool {
+	files, _ := filepath.Glob("/proc/[0-9]*/cmdline")
+
+	return slices.ContainsFunc(files, func(f string) bool {
+		b, err := os.ReadFile(f)
+
+		return err == nil && bytes.Contains(b, []byte(text))
+	})
+}
+
+func TestParallelHookProcessesInstallOnce(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("reads /proc to see the updates end")
+	}
+	s := newUpdateSetup(t)
+	events := newFakeServer(t)
+	events.answer(http.StatusOK, `{"server_version":"1.1.0"}`)
+	if err := SaveConfig(s.env(), Config{URL: events.URL, Key: testKey}); err != nil {
+		t.Fatal(err)
+	}
+	// A client of either version whose background update is the test binary.
+	// The last argument marks the process as this test's.
+	client := func(version string) string {
+		return "#!/bin/sh\n[ \"$1\" = version ] && { echo " + version + "; exit; }\n" +
+			"FW_TEST_HELPER=background FW_TEST_EXE=" + s.bin + " exec " + os.Args[0] + " \"$@\" " + s.home + "\n"
+	}
+	write(t, s.bin, client("1.0.0"))
+	s.release.publish(t, client(newVersion))
+	env := append(s.releaseEnv(t), "FW_TEST_EXE="+s.bin)
+	stop := payload(t, map[string]any{"hook_event_name": "Stop"})
+	var hooks sync.WaitGroup
+	for range 20 {
+		hooks.Go(func() {
+			cmd := s.helper("hook", env...)
+			cmd.Stdin = bytes.NewReader(stop)
+			if out, err := cmd.CombinedOutput(); err != nil || len(out) != 0 {
+				t.Errorf("%v %q", err, out)
+			}
+		})
+	}
+	hooks.Wait()
+	// Each update was started before its hook ended.
+	await(t, "the updates to end", func() bool { return !inProcessList(s.home) })
+	if b, err := os.ReadFile(s.bin); err != nil || string(b) != client(newVersion) {
+		t.Errorf("client %q %v", b, err)
+	}
+	if files := s.files(t); !slices.Equal(files, []string{"fleetwork-client"}) {
+		t.Errorf("files %v", files)
+	}
+	if a := s.state(t); a != nil {
+		t.Errorf("state %+v", a)
+	}
+	if got := s.release.asked(); len(got) != 2 {
+		t.Errorf("asked %v", got)
 	}
 }

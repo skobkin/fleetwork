@@ -2,6 +2,7 @@ package hookclient
 
 import (
 	"context"
+	"crypto/tls"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -14,6 +15,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -137,7 +139,7 @@ func (a attempt) due(now time.Time) bool {
 func startUpdate(env Env, cfg Config, server string) {
 	target, sok := plain(server)
 	own, cok := plain(env.Version)
-	if !cfg.autoUpdate() || env.Releases == "" || !sok || !cok || !older(own, target) {
+	if !cfg.AutoUpdates() || env.Releases == "" || !sok || !cok || !older(own, target) {
 		return
 	}
 	last := readAttempt(env)
@@ -172,11 +174,28 @@ func startDetached(exe, version string) error {
 	cmd := exec.Command(exe, "update", "--background", version) //nolint:gosec // The client itself.
 	cmd.Dir = "/"
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+	keepDescriptors()
 	if err := cmd.Start(); err != nil {
 		return err
 	}
 
 	return cmd.Process.Release()
+}
+
+// keepDescriptors stops the update from inheriting what the harness handed the
+// hook besides its three streams: a reader of such a pipe would wait for it.
+func keepDescriptors() {
+	dir, err := os.Open("/dev/fd")
+	if err != nil {
+		return
+	}
+	defer func() { _ = dir.Close() }()
+	names, _ := dir.Readdirnames(-1)
+	for _, name := range names {
+		if fd, err := strconv.Atoi(name); err == nil && fd > 2 {
+			syscall.CloseOnExec(fd)
+		}
+	}
 }
 
 // Update is `fleetwork-client update`: it brings the client to the server's
@@ -299,17 +318,8 @@ func install(ctx context.Context, env Env, target [3]int, version string) error 
 	}
 	defer unlock()
 
-	// The file, not the running process: another update may have replaced it.
-	installed, err := versionOf(ctx, exe)
-	if err != nil {
-		return errInstalled
-	}
-	current, ok := plain(installed)
-	switch {
-	case !ok:
-		return errIncomparable
-	case !older(current, target):
-		return errCurrent
+	if err := checkInstalled(ctx, env, exe, target); err != nil {
+		return err
 	}
 
 	if err := prepare(dir); err != nil {
@@ -320,12 +330,35 @@ func install(ctx context.Context, env Env, target [3]int, version string) error 
 	if err := download(ctx, env, exe, next, version); err != nil {
 		return err
 	}
-	got, err := versionOf(ctx, next)
+	got, err := versionOf(ctx, env, next)
 	if err != nil || strings.TrimPrefix(got, "v") != version {
 		return errNewClient
 	}
+	// Asked again: the client may have been replaced during the download, and
+	// the lock does not hold back a copy made by hand.
+	if err := checkInstalled(ctx, env, exe, target); err != nil {
+		return err
+	}
 	if err := os.Rename(next, exe); err != nil {
 		return errReplace
+	}
+
+	return nil
+}
+
+// checkInstalled says whether the client at exe still needs the update. It asks
+// the file, not the running process: something else may have replaced it.
+func checkInstalled(ctx context.Context, env Env, exe string, target [3]int) error {
+	installed, err := versionOf(ctx, env, exe)
+	if err != nil {
+		return errInstalled
+	}
+	current, ok := plain(installed)
+	switch {
+	case !ok:
+		return errIncomparable
+	case !older(current, target):
+		return errCurrent
 	}
 
 	return nil
@@ -354,8 +387,12 @@ func lockDir(dir string) (unlock func(), err error) {
 	}, nil
 }
 
-func versionOf(ctx context.Context, path string) (string, error) {
-	ctx, cancel := context.WithTimeout(ctx, versionTimeout)
+func versionOf(ctx context.Context, env Env, path string) (string, error) {
+	limit := env.versionTimeout
+	if limit == 0 {
+		limit = versionTimeout
+	}
+	ctx, cancel := context.WithTimeout(ctx, limit)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, path, "version") //nolint:gosec // The client, installed or verified.
 	cmd.WaitDelay = time.Second
@@ -424,6 +461,7 @@ func download(ctx context.Context, env Env, exe, next, version string) error {
 func reason(err error) string {
 	var (
 		own       failure
+		untrusted *tls.CertificateVerificationError
 		status    *selfupdate.StatusError
 		transport *url.Error
 	)
@@ -446,6 +484,8 @@ func reason(err error) string {
 		return "the download is too large"
 	case errors.Is(err, context.DeadlineExceeded):
 		return "the update timed out"
+	case errors.As(err, &untrusted):
+		return "the download failed: the release host's certificate was not accepted"
 	case errors.As(err, &transport):
 		return "the download failed: no connection to the release host"
 	default:

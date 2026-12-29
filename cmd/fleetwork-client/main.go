@@ -124,14 +124,22 @@ func configure(args []string, stdin io.Reader, stdout io.Writer, env hookclient.
 			return err
 		}
 	}
-	saved := "Saved " + hookclient.ConfigPath(env)
 	if given["auto-update"] {
 		if err := hookclient.SetAutoUpdate(env, *auto == "on"); err != nil {
 			return err
 		}
-		saved += "\nAutomatic updates are " + *auto
 	}
-	_, err := fmt.Fprintf(stdout, "%s\nCheck the setup with: fleetwork-client doctor\n", saved)
+	// Read back: a broken file loses the saved choice, and updates are then on.
+	saved, err := hookclient.LoadConfig(env)
+	if err != nil {
+		return err
+	}
+	state := "off"
+	if saved.AutoUpdates() {
+		state = "on"
+	}
+	_, err = fmt.Fprintf(stdout, "Saved %s\nAutomatic updates are %s\nCheck the setup with: fleetwork-client doctor\n",
+		hookclient.ConfigPath(env), state)
 
 	return err
 }

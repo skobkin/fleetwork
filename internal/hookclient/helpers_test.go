@@ -99,6 +99,7 @@ type testEnv struct {
 	releases, executable string
 	client               *http.Client
 	start                func(exe, version string) error
+	versionTimeout       time.Duration
 
 	mu  sync.Mutex
 	now time.Time
@@ -135,6 +136,8 @@ func (e *testEnv) env() Env {
 		client:     e.client,
 		executable: e.executable,
 		start:      e.start,
+
+		versionTimeout: e.versionTimeout,
 		Now: func() time.Time {
 			e.mu.Lock()
 			defer e.mu.Unlock()

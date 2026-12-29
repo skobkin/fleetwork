@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -35,7 +36,7 @@ func TestCommands(t *testing.T) {
 		t.Errorf("doctor without config: %d %q", code, out)
 	}
 	code, out, errOut := exec("fw_key\n", "configure", "--url", "https://fw.example.test", "--key", "-")
-	if code != 0 || !strings.Contains(out, "client.json") || strings.Contains(out+errOut, "fw_key") {
+	if code != 0 || !strings.Contains(out, "Automatic updates are on") || !strings.Contains(out, "client.json") || strings.Contains(out+errOut, "fw_key") {
 		t.Errorf("configure: %d %q %q", code, out, errOut)
 	}
 	if code, out, errOut := exec("", "version"); code != 0 || out != "dev\n" || errOut != "" {
@@ -47,6 +48,20 @@ func TestCommands(t *testing.T) {
 	if code, out, _ := exec("", "configure", "--url", "https://fw.example.test", "--key", "fw_key",
 		"--auto-update", "on"); code != 0 || !strings.Contains(out, "on") {
 		t.Errorf("auto-update on: %d %q", code, out)
+	}
+	// Every configure says what was saved: the choice stays with a readable
+	// file, and is lost with a broken one.
+	again := []string{"configure", "--url", "https://fw.example.test", "--key", "fw_key"}
+	exec("", "configure", "--auto-update", "off")
+	if code, out, _ := exec("", again...); code != 0 || !strings.Contains(out, "Automatic updates are off") {
+		t.Errorf("kept off: %d %q", code, out)
+	}
+	path := filepath.Join(home, ".config", "fleetwork", "client.json")
+	if err := os.WriteFile(path, []byte(`{"auto_update": false,`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if code, out, _ := exec("", again...); code != 0 || !strings.Contains(out, "Automatic updates are on") {
+		t.Errorf("broken file: %d %q", code, out)
 	}
 	for _, args := range [][]string{
 		{"configure", "--auto-update", "maybe"},

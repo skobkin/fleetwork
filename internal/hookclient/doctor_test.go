@@ -543,7 +543,18 @@ func TestDoctorReportsUpdates(t *testing.T) {
 	if err := SetAutoUpdate(e.env(), false); err != nil {
 		t.Fatal(err)
 	}
-	write(t, e.statePath(), `{"time":"2026-12-29T11:00:00Z","version":"1.2.0","failures":1,"error":"the update failed"}`)
+	// Unfinished and recent: it may well still be running.
+	write(t, e.statePath(), `{"time":"2026-12-29T11:56:00Z","version":"1.2.0","failures":1,"error":"did not finish"}`)
+	out = doctor("1.0.0")
+	if !strings.Contains(out, "note  an update to 1.2.0 is running or was interrupted") ||
+		strings.Contains(out, "failed") {
+		t.Errorf("running update:\n%s", out)
+	}
+	write(t, e.statePath(), `{"time":"2026-12-29T11:55:00Z","version":"1.2.0","failures":1,"error":"did not finish"}`)
+	if out := doctor("1.0.0"); !strings.Contains(out, "warn  last update to 1.2.0 failed: did not finish") {
+		t.Errorf("interrupted update:\n%s", out)
+	}
+	write(t, e.statePath(), `{"time":"2026-12-29T11:59:00Z","version":"1.2.0","failures":1,"error":"the update failed"}`)
 	out = doctor("1.0.0")
 	if !strings.Contains(out, "automatic updates are off") ||
 		!strings.Contains(out, "last update to 1.2.0 failed: the update failed") {

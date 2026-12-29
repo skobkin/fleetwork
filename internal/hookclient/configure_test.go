@@ -76,8 +76,8 @@ func TestConfigureAutoUpdate(t *testing.T) {
 	expect := func(want bool) {
 		t.Helper()
 		c, err := LoadConfig(e.env())
-		if err != nil || c.autoUpdate() != want || c.Key != testKey {
-			t.Errorf("auto-update %v, %v, want %v", c.autoUpdate(), err, want)
+		if err != nil || c.AutoUpdates() != want || c.Key != testKey {
+			t.Errorf("auto-update %v, %v, want %v", c.AutoUpdates(), err, want)
 		}
 	}
 	configure()
@@ -101,8 +101,8 @@ func TestInvalidAutoUpdate(t *testing.T) {
 		e := newTestEnv(t, "")
 		write(t, ConfigPath(e.env()), `{"url":"`+srv.URL+`","key":"`+testKey+`","auto_update":`+value+`}`)
 		c, err := LoadConfig(e.env())
-		if err != nil || c.autoUpdate() != want {
-			t.Errorf("%s: %v %v", value, c.autoUpdate(), err)
+		if err != nil || c.AutoUpdates() != want {
+			t.Errorf("%s: %v %v", value, c.AutoUpdates(), err)
 		}
 		e.run(t, "claude", false, payload(t, map[string]any{"hook_event_name": "Stop"}))
 		if srv.count() != 1 {
