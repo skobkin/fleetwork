@@ -50,6 +50,13 @@ yourself, run `docker build --build-arg VERSION=v0.1.0 -t fleetwork:local .` in
 a checkout of the release tag. The version is what the web interface uses to link
 to the matching client.
 
+### Host name
+
+Give Fleetwork a host name of its own, such as `fleetwork.example.com`. Over
+HTTPS the server sends `Strict-Transport-Security`, after which browsers insist
+on `https` for every port of that host name for a year. Other services on the
+same name that speak plain `http` would stop loading.
+
 ### Trusted proxies
 
 The server believes the `X-Forwarded-For` header of the addresses in
@@ -126,7 +133,7 @@ stops it at startup, and an empty value counts as unset.
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `FW_PUBLIC_URL` | required | Address you open in the browser, such as `https://fleetwork.example.com`, without a path. `http` is accepted for loopback addresses only. |
+| `FW_PUBLIC_URL` | required | Address you open in the browser, such as `https://fleetwork.example.com`, without a path. `http` is accepted for loopback addresses only. See [host name](#host-name). |
 | `FW_PASSWORD_HASH` | one of the two is required | Argon2id hash of the password. |
 | `FW_PASSWORD_HASH_FILE` | one of the two is required | File holding the hash. |
 | `FW_LISTEN_ADDR` | `:8080` | Listen address, `host:port` or `:port`. |
@@ -443,6 +450,9 @@ one line. Hooks that only report activity add nothing.
   as idle while they run.
 - Sub-agents are shown as activity only; they have no plans of their own.
 - A machine can have at most 200 open sessions, and a plan at most 100 items.
+- A machine gets 1,000 new sessions and 20 MB of plan data a day, refilled over
+  the day. Beyond that, new sessions don't appear and plan calls are refused,
+  while existing sessions keep reporting. A server restart resets both.
 - There is one user and one password.
 - Sessions that share a machine key aren't protected from each other. An agent
   that can read the key can write into another session on the same machine, and
