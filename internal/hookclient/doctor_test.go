@@ -149,6 +149,20 @@ func TestDoctorFindsProblems(t *testing.T) {
 		{name: "claude plugin disabled", want: "plugin", breakIt: replace(claudeSettings, "true", "false")},
 		{name: "claude MCP renamed", want: "named fleetwork", breakIt: replace(claudeMCP, `"fleetwork"`, `"fw"`)},
 		{name: "claude MCP elsewhere", want: "points to", breakIt: replace(claudeMCP, "/mcp", "/other")},
+		{name: "claude key differs", want: "Claude Code: the MCP server has a different key",
+			breakIt: replace(claudeMCP, testKey, "fw_oldold_SECRETKEYOLD")},
+		{name: "claude key missing", want: "Claude Code: the MCP server has no key",
+			breakIt: replace(claudeMCP, `"Authorization"`, `"X-Other"`)},
+		{name: "codex key differs", want: "Codex: the MCP server has a different key",
+			breakIt: replace(codexConfig, testKey, "fw_oldold_SECRETKEYOLD")},
+		{name: "codex key in a subtable differs", want: "Codex: the MCP server has a different key",
+			breakIt: replace(codexConfig, `http_headers = { "Authorization" = "Bearer `+testKey+`" }`+"\n"+
+				`default_tools_approval_mode = "approve"`, `default_tools_approval_mode = "approve"`+
+				"\n[mcp_servers.fleetwork.http_headers]\n"+`Authorization = "Bearer fw_oldold_SECRETKEYOLD"`)},
+		{name: "codex key missing", want: "Codex: the MCP server has no key",
+			breakIt: replace(codexConfig, "http_headers", "other_headers")},
+		{name: "all hooks disabled", want: "disableAllHooks",
+			breakIt: replace(claudeSettings, "{", `{"disableAllHooks":true,`)},
 		{name: "codex plugin disabled", want: "plugin", breakIt: replace(codexConfig, "enabled = true", "enabled = false")},
 		{name: "codex MCP renamed", want: "named fleetwork", breakIt: replace(codexConfig, "[mcp_servers.fleetwork]", "[mcp_servers.fw]")},
 		{name: "codex approval", want: "default_tools_approval_mode", breakIt: replace(codexConfig, `"approve"`, `"prompt"`)},
@@ -179,5 +193,38 @@ func TestDoctorFindsProblems(t *testing.T) {
 				t.Errorf("the key was printed:\n%s", out)
 			}
 		})
+	}
+}
+
+// A key that comes from a variable is compared when the variable is set here.
+func TestDoctorKeyFromVariable(t *testing.T) {
+	srv := doctorServer(t, "v1.0.0")
+	e := newTestEnv(t, srv.URL)
+	setUp(t, e, srv.URL)
+	path := filepath.Join(e.home, ".codex", "config.toml")
+	b, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	write(t, path, strings.Replace(string(b),
+		`http_headers = { "Authorization" = "Bearer `+testKey+`" }`, `bearer_token_env_var = "FW_TOKEN"`, 1))
+	claude := filepath.Join(e.home, ".claude.json")
+	b, err = os.ReadFile(claude)
+	if err != nil {
+		t.Fatal(err)
+	}
+	write(t, claude, strings.Replace(string(b), testKey, "${FW_TOKEN}", 1))
+
+	if code, out := doctor(e); code != 0 || !strings.Contains(out, "FW_TOKEN is not set here") {
+		t.Errorf("unset: code %d\n%s", code, out)
+	}
+	e.vars["FW_TOKEN"] = testKey
+	if code, out := doctor(e); code != 0 || strings.Contains(out, "not set") {
+		t.Errorf("right key: code %d\n%s", code, out)
+	}
+	e.vars["FW_TOKEN"] = "fw_oldold_SECRETKEYOLD"
+	code, out := doctor(e)
+	if code != 1 || strings.Count(out, "different key") != 2 || strings.Contains(out, "SECRETKEY") {
+		t.Errorf("wrong key: code %d\n%s", code, out)
 	}
 }
