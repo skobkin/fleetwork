@@ -278,6 +278,19 @@ describe('overview', () => {
     expect(JSON.parse(localStorage.getItem('fleetwork.prefs')!)).toMatchObject({ quickRuns: false })
   })
 
+  it('collapses quick runs that the browser opened itself on the first click', async () => {
+    usePrefs.getState().set({ quickRuns: false })
+    await open('/', [scripted()])
+    // As find in page does for a match in a closed group.
+    quick().open = true
+    fireEvent.click(screen.getByText('Quick runs without a plan (1)'))
+    expect(quick().open).toBe(false)
+    expect(usePrefs.getState().quickRuns).toBe(false)
+    fireEvent.click(screen.getByText('Quick runs without a plan (1)'))
+    expect(quick().open).toBe(true)
+    expect(usePrefs.getState().quickRuns).toBe(true)
+  })
+
   it('opens the quick runs while a state filter is on, without storing it', async () => {
     usePrefs.getState().set({ quickRuns: false })
     await open('/', [scripted()])

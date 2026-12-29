@@ -263,7 +263,10 @@ export function Overview() {
               // Under a state filter the group opens and closes without a trace.
               if (prefs.state === '') {
                 e.preventDefault()
-                prefs.set({ quickRuns: !prefs.quickRuns })
+                // From what is shown: find in page opens a closed group by itself.
+                const group = e.currentTarget.parentElement as HTMLDetailsElement
+                group.open = !group.open
+                prefs.set({ quickRuns: group.open })
               }
             }}
           >
