@@ -196,7 +196,7 @@ it is, because Claude Code reads the plugin from it:
 
 ```sh
 mkdir -p ~/.local/share/fleetwork-plugin &&
-unzip fleetwork-plugin_*.zip -d ~/.local/share/fleetwork-plugin
+unzip -o fleetwork-plugin_*.zip -d ~/.local/share/fleetwork-plugin
 claude plugin marketplace add ~/.local/share/fleetwork-plugin
 claude plugin install fleetwork@fleetwork
 ```
@@ -240,7 +240,7 @@ codex plugin add fleetwork@fleetwork
 
 ```sh
 mkdir -p ~/.local/share/fleetwork-plugin &&
-unzip fleetwork-plugin_*.zip -d ~/.local/share/fleetwork-plugin
+unzip -o fleetwork-plugin_*.zip -d ~/.local/share/fleetwork-plugin
 codex plugin marketplace add ~/.local/share/fleetwork-plugin
 codex plugin add fleetwork@fleetwork
 ```
