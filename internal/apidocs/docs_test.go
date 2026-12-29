@@ -3,6 +3,7 @@ package apidocs_test
 import (
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"regexp"
 	"strings"
 	"testing"
@@ -14,7 +15,11 @@ import (
 
 func TestDocs(t *testing.T) {
 	pass := func(h http.Handler) http.Handler { return h }
-	router := httpapi.NewRouter(httpapi.Deps{RequireUI: pass, Docs: apidocs.Handler()})
+	router := httpapi.NewRouter(httpapi.Deps{
+		RequireUI: pass,
+		Docs:      apidocs.Handler(),
+		Frontend:  http.FileServerFS(os.DirFS("../../web/public")), // The page uses its icon.
+	})
 	spec := oastest.Load(t, apidocs.Document())
 	get := func(path string) *httptest.ResponseRecorder {
 		w := httptest.NewRecorder()

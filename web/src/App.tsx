@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'preact/hooks'
 
 import { Link } from './components/Link'
+import { Logo } from './components/Logo'
 import { usePath } from './lib/router'
 import { Details } from './pages/Details'
 import { History } from './pages/History'
@@ -89,7 +90,7 @@ function Shell() {
         Skip to content
       </a>
       <header>
-        <strong class="brand">Fleetwork</strong>
+        <Logo />
         <nav>
           {tab('/', 'Overview')}
           {tab('/history', 'History')}

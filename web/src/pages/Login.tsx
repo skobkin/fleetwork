@@ -1,6 +1,7 @@
 import { useState } from 'preact/hooks'
 
 import { ApiError } from '../api/client'
+import { Logo } from '../components/Logo'
 import { duration } from '../lib/time'
 import { useAuth } from '../stores/session'
 
@@ -43,7 +44,9 @@ export function Login() {
   return (
     <main class="login">
       <form class="panel" onSubmit={(e) => void submit(e)}>
-        <h1>Fleetwork</h1>
+        <h1>
+          <Logo />
+        </h1>
         <label>
           Password
           <input

@@ -86,8 +86,10 @@ describe('signing in', () => {
     }
     render(<App />)
     fireEvent.input(await screen.findByLabelText('Password'), { target: { value: 'secret' } })
+    expect(screen.getByRole('heading', { name: 'Fleetwork' })).toBeTruthy()
     fireEvent.click(screen.getByRole('button', { name: 'Sign in' }))
     await screen.findByRole('navigation')
+    expect(within(screen.getByRole('banner')).getByRole('img', { name: 'Fleetwork' })).toBeTruthy()
   })
 
   it('says that the password is wrong', async () => {

@@ -1,1 +1,12 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><rect width="16" height="16" rx="3" fill="#12171f"/><path fill="#5cc8a0" d="M3 3h10v2.500H3z"/><path fill="#f0b04a" d="M3 6.750h7v2.500H3z"/><path fill="#8b97a8" d="M3 10.500h4v2.500H3z"/></svg>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 144 144" role="img" aria-label="Fleetwork">
+<title>Fleetwork</title>
+<rect width="144" height="144" rx="28" fill="#13171d"/>
+<g transform="translate(13.35 11.2) scale(.85)">
+<path fill="#e7ebf1" d="M28 57 L46 27 Q51 19 60 19 H107 Q109 19 111 21 L122.5 28.5 Q124.5 30 122.5 31.5 L111 39 Q109 41 107 41 H61 Q58 41 56 44 L48 57 Z"/>
+<path fill="#578fec" d="M93 23 H107 L118 30 L107 37 H93 L100 30 Z"/>
+<path fill="#e7ebf1" d="M22 66 H41 Q45 66 47 63 L52 58 Q55 53 62 53 H121 Q123 53 125 55 L136.5 62.5 Q138.5 64 136.5 65.5 L125 73 Q123 75 121 75 H66 Q62 75 59 80 L55 85 Q52 89 46 89 H8 Z"/>
+<path fill="#578fec" d="M107 57 H121 L132 64 L121 71 H107 L114 64 Z"/>
+<path fill="#e7ebf1" d="M13 100 H48 Q52 100 54 97 L58 92 Q61 87 68 87 H98 Q100 87 102 89 L113.5 96.5 Q115.5 98 113.5 99.5 L102 107 Q100 109 98 109 H71 Q67 109 65 113 L61 120 Q58 124 51 124 H0 Z"/>
+<path fill="#578fec" d="M84 91 H98 L109 98 L98 105 H84 L91 98 Z"/>
+</g>
+</svg>
