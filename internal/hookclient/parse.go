@@ -20,6 +20,7 @@ var toolUseIDPattern = regexp.MustCompile(`^[A-Za-z0-9._:-]{1,128}$`)
 type hookCall struct {
 	event, sessionID, agentID, agentType, cwd, model, permissionMode string
 	source, tool, toolUseID, notification                            string
+	rawTool                                                          string // decides approval
 	stopHookActive                                                   bool
 	backgroundTasks                                                  int
 	toolInput                                                        json.RawMessage // only goes back to the harness
@@ -50,6 +51,7 @@ func parse(raw []byte) (hookCall, bool) {
 		permissionMode: clip(text("permission_mode")),
 		source:         clip(text("source")),
 		tool:           clip(text("tool_name")),
+		rawTool:        text("tool_name"),
 		toolUseID:      text("tool_use_id"),
 		notification:   clip(text("notification_type")),
 		toolInput:      fields["tool_input"],

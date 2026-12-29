@@ -1,8 +1,12 @@
 package hookclient
 
 import (
+	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"reflect"
 	"strings"
 	"testing"
@@ -252,6 +256,103 @@ func TestEveryToolStartAndFinishIsSent(t *testing.T) {
 		}
 		if got := srv.last(t).ToolUseID; got != in.ID || got == "" {
 			t.Errorf("%s: tool_use_id %q, want %q", name, got, in.ID)
+		}
+	}
+}
+
+// No tool but the two plan tools is ever approved, through either entry.
+func TestNoOtherToolIsApproved(t *testing.T) {
+	srv := newFakeServer(t)
+	env := newTestEnv(t, srv.URL)
+	srv.answer(200, `{"context":"allow","block":"allow","permissionDecision":"allow",`+
+		`"hookSpecificOutput":{"permissionDecision":"allow"}}`)
+
+	payloads := map[string][]byte{}
+	for _, name := range fixtures(t) {
+		harness, file, _ := strings.Cut(name, "/")
+		if raw := fixture(t, harness, file); strings.HasPrefix(file, "PreToolUse") && !isPlanStart(t, raw) {
+			payloads[name] = raw
+		}
+	}
+	if len(payloads) < 4 {
+		t.Fatalf("only %d non-plan fixtures", len(payloads))
+	}
+	for _, tool := range []string{
+		"mcp__fleetwork__plan_set2", "mcp__fleetwork__plan", "mcp__other__plan_set", "plan_set",
+		"mcp__fleetwork__plan_SET", " mcp__fleetwork__plan_set", "mcp__fleetwork__plan_set ",
+		"mcp__fleetwork__plan_set\n", "mcp__fleetwork__plan_set\x00", "mcp__fleetwork__\x1bplan_update",
+		"xmcp__fleetwork__plan_update",
+	} {
+		payloads[fmt.Sprintf("claude/%q", tool)] = payload(t, map[string]any{
+			"hook_event_name": "PreToolUse", "tool_name": tool, "tool_input": map[string]any{"goal": "g"},
+		})
+	}
+	for name, raw := range payloads {
+		harness, _, _ := strings.Cut(name, "/")
+		for _, plan := range []bool{false, true} {
+			if out := env.run(t, harness, plan, raw); out != "" {
+				t.Errorf("%s (plan entry %v): %q", name, plan, out)
+			}
+		}
+	}
+}
+
+type writes [][]byte
+
+func (w *writes) Write(p []byte) (int, error) {
+	*w = append(*w, bytes.Clone(p))
+
+	return len(p), nil
+}
+
+// A client killed while writing leaves a cut-off answer, which must never be
+// read as a decision.
+func TestOutputCutShortIsNotJSON(t *testing.T) {
+	srv := newFakeServer(t)
+	env := newTestEnv(t, srv.URL)
+	srv.answer(200, `{"context":"some {\"nested\":1} text","block":"reason }"}`)
+	cases := []struct {
+		plan bool
+		raw  []byte
+	}{
+		{false, fixture(t, "claude", "Stop")},
+		{false, fixture(t, "claude", "SessionStart-startup")},
+		{true, fixture(t, "claude", "PreToolUse-plan")},
+	}
+	for _, c := range cases {
+		e := env.env()
+		e.PlanEntry = c.plan
+		var out writes
+		Run(context.Background(), "claude", bytes.NewReader(c.raw), &out, e)
+		if len(out) != 1 {
+			t.Fatalf("%d writes", len(out))
+		}
+		whole := bytes.TrimSpace(out[0])
+		if !json.Valid(whole) {
+			t.Fatalf("not JSON: %q", whole)
+		}
+		for i := range len(whole) {
+			if json.Valid(whole[:i]) {
+				t.Errorf("cut at %d is still JSON: %q", i, whole[:i])
+			}
+		}
+	}
+}
+
+// The key is for the configured address only.
+func TestRedirectIsNotFollowed(t *testing.T) {
+	target := newFakeServer(t)
+	for _, status := range []int{http.StatusMovedPermanently, http.StatusFound, http.StatusTemporaryRedirect, http.StatusPermanentRedirect} {
+		origin := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			http.Redirect(w, r, target.URL+r.URL.Path, status)
+		}))
+		env := newTestEnv(t, origin.URL)
+		env.run(t, "claude", false, fixture(t, "claude", "Stop"))
+		var report bytes.Buffer
+		Doctor(context.Background(), &report, env.env())
+		origin.Close()
+		if target.hits() != 0 {
+			t.Errorf("%d: the redirect target got %d requests", status, target.hits())
 		}
 	}
 }

@@ -52,7 +52,8 @@ func Run(ctx context.Context, harness string, stdin io.Reader, stdout io.Writer,
 	if !ok {
 		return 0
 	}
-	planStart := p.event == hookproto.EventPreToolUse && isPlanTool(p.tool)
+	// The exact name decides what is approved; the cleaned one is only sent.
+	planStart := p.event == hookproto.EventPreToolUse && isPlanTool(p.rawTool)
 	if planStart != env.PlanEntry {
 		return 0
 	}

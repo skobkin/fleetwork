@@ -28,6 +28,7 @@ type fakeServer struct {
 	auth   []string
 	status int
 	reply  string
+	seen   int // every request, whatever its path
 }
 
 func newFakeServer(t *testing.T) *fakeServer {
@@ -37,6 +38,7 @@ func newFakeServer(t *testing.T) *fakeServer {
 		body, _ := io.ReadAll(r.Body)
 		f.mu.Lock()
 		defer f.mu.Unlock()
+		f.seen++
 		if r.Method != http.MethodPost || r.URL.Path != "/hooks/v1/event" {
 			w.WriteHeader(http.StatusNotFound)
 
@@ -78,6 +80,13 @@ func (f *fakeServer) last(t *testing.T) hookproto.Event {
 	}
 
 	return e
+}
+
+func (f *fakeServer) hits() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+
+	return f.seen
 }
 
 // testEnv is an isolated user environment with a fake clock.
