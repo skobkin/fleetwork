@@ -39,7 +39,7 @@ func readJSON(t *testing.T, path string, v any) {
 }
 
 func command(harness, extra string) string {
-	return `exec sh -c 'exec 2>/dev/null; trap "exit 0" EXIT; ` +
+	return `exec /bin/sh -c 'exec 2>/dev/null; trap "exit 0" EXIT; ` +
 		`set -f; IFS=:; c="$HOME/.local/bin/fleetwork-client"; for d in $PATH; do ` +
 		`case $d in /*) if [ -f "$d/fleetwork-client" ] && [ -x "$d/fleetwork-client" ]; then ` +
 		`c="$d/fleetwork-client"; break; fi ;; esac; done; ` +
@@ -244,6 +244,39 @@ func TestHookCommandRunsOnlyAbsoluteClients(t *testing.T) {
 			client(filepath.Join(onPath, "fleetwork-client"), "on-path")
 			if out := run(onPath + ":" + tools); out != "on-path\n" {
 				t.Errorf("absolute PATH entry: %q", out)
+			}
+		})
+	}
+}
+
+// The harness's shell must not look "sh" up in PATH, or a relative entry would
+// run the repository's.
+func TestHookCommandDoesNotUseAShellFromPath(t *testing.T) {
+	for shell := range shells {
+		t.Run(shell, func(t *testing.T) {
+			binary, err := exec.LookPath(shells[shell])
+			if err != nil {
+				t.Skip("not installed")
+			}
+			// Some shells choose their personality by the name they run as.
+			outer := filepath.Join(t.TempDir(), "sh")
+			if err := os.Symlink(binary, outer); err != nil {
+				t.Fatal(err)
+			}
+			home, repo := t.TempDir(), t.TempDir()
+			for _, path := range []string{filepath.Join(repo, "bin", "sh"), filepath.Join(repo, "sh")} {
+				write(t, path, "#!/bin/sh\necho planted\n")
+				if err := os.Chmod(path, 0o700); err != nil {
+					t.Fatal(err)
+				}
+			}
+			for _, path := range []string{"bin:/usr/bin:/bin", ".:/usr/bin:/bin", ":/usr/bin", "./bin"} {
+				cmd := exec.Command(outer, "-c", command("claude", ""))
+				cmd.Dir = repo
+				cmd.Env = []string{"HOME=" + home, "PATH=" + path}
+				if out, err := cmd.CombinedOutput(); err != nil || len(out) != 0 {
+					t.Errorf("PATH=%s: %v %q", path, err, out)
+				}
 			}
 		})
 	}
