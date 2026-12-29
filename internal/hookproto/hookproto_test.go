@@ -12,7 +12,7 @@ import (
 func valid() Event {
 	return Event{
 		V: 1, Harness: HarnessClaude, Event: EventStop, At: time.Date(2026, 12, 29, 10, 0, 0, 0, time.UTC),
-		SessionID: "abc-1.2:3_4", CWD: "/home/dev/a b's ü",
+		SessionID: "abc-1.2:3_4", CWD: "/home/dev/a b's ü \U0001f469\u200d\U0001f4bb \u200c",
 	}
 }
 
@@ -41,6 +41,8 @@ func TestValidate(t *testing.T) {
 		"relative cwd":     func(e *Event) { e.CWD = "src/x" },
 		"empty cwd":        func(e *Event) { e.CWD = "" },
 		"control in cwd":   func(e *Event) { e.CWD = "/a\nb" },
+		"bidi in cwd":      func(e *Event) { e.CWD = "/a\u202eb" },
+		"invisible in cwd": func(e *Event) { e.CWD = "/a\u200bb" },
 		"long cwd":         func(e *Event) { e.CWD = "/" + strings.Repeat("d", 4096) },
 		"negative waiting": func(e *Event) { e.BackgroundTasks = -1 },
 	} {

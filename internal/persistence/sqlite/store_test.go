@@ -252,7 +252,7 @@ func TestMachinesAndKeys(t *testing.T) {
 	if _, err := s.CreateMachine(ctx, "DEV BOX", "bbbbbbbb", [32]byte{8}, now); !errors.Is(err, ErrMachineExists) {
 		t.Errorf("duplicate: %v", err)
 	}
-	for _, name := range []string{"", "  ", "a\nb", strings.Repeat("x", 101)} {
+	for _, name := range []string{"", "  ", "a\nb", "a\u202eb", "a\u200bb", strings.Repeat("x", 101)} {
 		if _, err := s.CreateMachine(ctx, name, "cccccccc", [32]byte{9}, now); !errors.Is(err, ErrInvalidName) {
 			t.Errorf("name %q: %v", name, err)
 		}

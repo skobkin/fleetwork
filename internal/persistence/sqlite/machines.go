@@ -10,6 +10,7 @@ import (
 	"unicode/utf8"
 
 	"fleetwork/internal/domain"
+	"fleetwork/internal/hookproto"
 )
 
 const maxMachineName = 100
@@ -18,7 +19,7 @@ const maxMachineName = 100
 func (s *Store) CreateMachine(ctx context.Context, name, prefix string, hash [32]byte, now time.Time) (Machine, error) {
 	name = strings.TrimSpace(name)
 	if name == "" || !utf8.ValidString(name) || utf8.RuneCountInString(name) > maxMachineName ||
-		strings.ContainsFunc(name, unicode.IsControl) {
+		strings.ContainsFunc(name, unicode.IsControl) || strings.ContainsFunc(name, hookproto.Invisible) {
 		return Machine{}, ErrInvalidName
 	}
 	var out Machine

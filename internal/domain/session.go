@@ -725,13 +725,16 @@ func clip(v string) string {
 	return v
 }
 
-// clean turns control characters into spaces and trims.
+// clean turns control characters into spaces, removes invisible ones and trims.
 func clean(v string, multiline bool) string {
 	v = strings.ToValidUTF8(v, "�")
 	if multiline {
 		v = strings.ReplaceAll(v, "\r\n", "\n")
 	}
 	v = strings.Map(func(r rune) rune {
+		if hookproto.Invisible(r) {
+			return -1
+		}
 		if unicode.IsControl(r) && (!multiline || r != '\n' && r != '\t') {
 			return ' '
 		}

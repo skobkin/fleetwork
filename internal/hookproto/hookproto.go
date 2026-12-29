@@ -93,6 +93,18 @@ type Reply struct {
 
 var idPattern = regexp.MustCompile(`^[A-Za-z0-9._:-]{1,128}$`)
 
+// Invisible reports whether r is a format character (Unicode category Cf), such
+// as a bidirectional control, which changes how text reads or hides in it. The
+// zero width joiner and non-joiner are not counted: emoji and some languages
+// need them.
+func Invisible(r rune) bool {
+	return r != '\u200c' && r != '\u200d' && unicode.Is(unicode.Cf, r)
+}
+
+// unsafeInPath reports whether r must not be part of a path that may end up in
+// a command to paste.
+func unsafeInPath(r rune) bool { return unicode.IsControl(r) || Invisible(r) }
+
 // Validate checks the fields the server relies on. Other free text is cut to
 // length where it is stored, so that a long branch name doesn't lose events.
 func (e Event) Validate() error {
@@ -114,8 +126,8 @@ func (e Event) Validate() error {
 		return errors.New("invalid agent_id")
 	case e.ToolUseID != "" && !idPattern.MatchString(e.ToolUseID):
 		return errors.New("invalid tool_use_id")
-	case len(e.CWD) > maxCWD || !path.IsAbs(e.CWD) || strings.ContainsFunc(e.CWD, unicode.IsControl):
-		return errors.New("cwd must be an absolute path without control characters")
+	case len(e.CWD) > maxCWD || !path.IsAbs(e.CWD) || strings.ContainsFunc(e.CWD, unsafeInPath):
+		return errors.New("cwd must be an absolute path without control or invisible characters")
 	case e.BackgroundTasks < 0:
 		return errors.New("negative background_tasks")
 	}

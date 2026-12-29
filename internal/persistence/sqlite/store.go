@@ -44,7 +44,7 @@ var (
 	ErrTooManySessions = errors.New("the machine has too many open sessions")
 	ErrMachineRevoked  = errors.New("the machine's key is revoked")
 	ErrMachineExists   = errors.New("a machine with this name already exists")
-	ErrInvalidName     = errors.New("the machine name must be 1 to 100 characters without control characters")
+	ErrInvalidName     = errors.New("the machine name must be 1 to 100 characters without control or invisible characters")
 )
 
 const (

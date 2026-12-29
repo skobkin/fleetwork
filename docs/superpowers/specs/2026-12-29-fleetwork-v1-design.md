@@ -177,6 +177,7 @@ Only `Bearer` is accepted. It is what the MCP specification uses; `token` is a G
   - A key gets 20 MB of plan tool arguments and 1,000 new sessions a day, as token buckets in memory: a full day's amount at once, refilled over a day, and full again after a restart. Over budget, the plan tools say so in one sentence, and an event that would register a session gets 429 with `Retry-After`. Existing sessions keep reporting.
   - What remains, measured: about 2.4 MB for a session filled with hostile hook events and about 8 bytes stored per byte of plan arguments, so about 2.6 GB a day per key, kept for the retention time.
 - Session IDs must match a strict character set, and paths must be absolute without control characters. The resume command is also shell-quoted, since you paste it into a terminal.
+- Invisible format characters (Unicode category Cf, among them the bidirectional controls) are removed from plan texts, project and branch, and refused in machine names. A cwd with one is refused like a cwd with control characters, so no resume command is ever offered for it. The zero width joiner and non-joiner are kept, because languages and emoji need them.
 
 ## Stack and practices
 
