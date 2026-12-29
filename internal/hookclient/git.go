@@ -21,23 +21,41 @@ func describe(ctx context.Context, cwd string) (project, branch string) {
 	ctx, cancel := context.WithTimeout(ctx, gitTimeout)
 	defer cancel()
 
-	out, ok := gitOutput(ctx, cwd, "rev-parse", "--path-format=absolute", "--git-common-dir", "--show-toplevel")
-	common, top, both := strings.Cut(out, "\n")
-	if !ok || !both {
+	out, ok := gitOutput(ctx, cwd, "rev-parse", "--path-format=absolute",
+		"--git-common-dir", "--show-toplevel", "--git-dir")
+	dirs := strings.Split(out, "\n")
+	if !ok || len(dirs) != 3 {
 		return clip(project), ""
 	}
-	switch name := filepath.Base(common); {
-	case name == ".git":
-		project = filepath.Base(filepath.Dir(common))
-	case strings.HasSuffix(name, ".git"): // a bare repository with worktrees
-		project = strings.TrimSuffix(name, ".git")
-	default: // a submodule or a separate Git directory
-		project = filepath.Base(top)
-	}
+	project = projectName(ctx, dirs[0], dirs[1], dirs[2])
 	// Fails for a detached HEAD.
 	branch, _ = gitOutput(ctx, cwd, "symbolic-ref", "--quiet", "--short", "HEAD")
 
 	return clip(project), clip(branch)
+}
+
+// projectName is the name of the main checkout that top belongs to, as far as
+// Git can tell.
+func projectName(ctx context.Context, common, top, gitDir string) string {
+	name := filepath.Base(common)
+	switch {
+	case name == ".git":
+		return filepath.Base(filepath.Dir(common))
+	case gitDir == common: // the main checkout, with its Git directory elsewhere
+		return filepath.Base(top)
+	}
+	// A submodule, or anything else with core.worktree set, names its checkout.
+	if main, ok := gitOutput(ctx, common, "rev-parse", "--path-format=absolute", "--show-toplevel"); ok {
+		return filepath.Base(main)
+	}
+	switch {
+	case strings.HasPrefix(name, "."): // a bare repository such as project/.bare
+		return filepath.Base(filepath.Dir(common))
+	case strings.HasSuffix(name, ".git"): // a bare repository with worktrees
+		return strings.TrimSuffix(name, ".git")
+	default: // Git does not record where the main checkout is
+		return filepath.Base(top)
+	}
 }
 
 func gitOutput(ctx context.Context, cwd string, args ...string) (string, bool) {

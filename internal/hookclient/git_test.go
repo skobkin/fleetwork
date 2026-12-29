@@ -45,6 +45,27 @@ func TestProjectAndBranch(t *testing.T) {
 	bareTree := filepath.Join(root, "bare-tree")
 	git(t, bare, "worktree", "add", "-q", "-b", "side", bareTree)
 	sub := mkdir(t, main, "deep", "er")
+
+	// The bare repository hidden inside the project's directory.
+	hidden := mkdir(t, root, "proj")
+	git(t, root, "clone", "-q", "--bare", main, filepath.Join(hidden, ".bare"))
+	git(t, filepath.Join(hidden, ".bare"), "worktree", "add", "-q", "-b", "one", filepath.Join(hidden, "one-tree"))
+
+	// A Git directory kept elsewhere: Git cannot tell the main checkout from a
+	// linked worktree unless core.worktree says so.
+	mkdir(t, root, "store")
+	apart := filepath.Join(root, "apart")
+	git(t, root, "init", "-q", "-b", "main", "--separate-git-dir", filepath.Join(root, "store", "data"), apart)
+	git(t, apart, "commit", "-q", "--allow-empty", "-m", "x")
+	apartTree := filepath.Join(root, "apart-tree")
+	git(t, apart, "worktree", "add", "-q", "-b", "two", apartTree)
+
+	super := mkdir(t, root, "super")
+	git(t, super, "init", "-q", "-b", "main")
+	git(t, super, "-c", "protocol.file.allow=always", "submodule", "--quiet", "add", main, "vendor/mod")
+	module := filepath.Join(super, "vendor", "mod")
+	moduleTree := filepath.Join(root, "module-tree")
+	git(t, module, "worktree", "add", "-q", "-b", "three", moduleTree)
 	plain := mkdir(t, root, `no repo "ü" $(x)`)
 
 	// A hook may run with these set; the working directory still decides.
@@ -56,6 +77,11 @@ func TestProjectAndBranch(t *testing.T) {
 		{"linked worktree", linked, "main repo ü 'q'", "feat/ünï"},
 		{"detached", detached, "main repo ü 'q'", ""},
 		{"bare repository's worktree", bareTree, "tool", "side"},
+		{"hidden bare repository's worktree", filepath.Join(hidden, "one-tree"), "proj", "one"},
+		{"separate Git directory", apart, "apart", "main"},
+		{"its worktree, main checkout unknown", apartTree, "apart-tree", "two"},
+		{"submodule", module, "mod", "main"},
+		{"submodule's worktree", moduleTree, "mod", "three"},
 		{"no commit yet", unborn, "unborn", "trunk"},
 		{"no repository", plain, `no repo "ü" $(x)`, ""},
 		{"deleted directory", filepath.Join(root, "gone away"), "gone away", ""},
