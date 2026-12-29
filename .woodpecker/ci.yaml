@@ -1,0 +1,85 @@
+# Checks for pushes to master, pull requests and tags. No secrets: pull request
+# code runs here. Publishing is in release.yaml, which depends on this workflow.
+when:
+  - event: push
+    branch: master
+  - event: pull_request
+  - event: tag
+  - event: manual
+
+# Go steps keep modules and build cache on the workspace volume, outside the
+# repository, so that the steps of one pipeline share them.
+steps:
+  - name: fmt
+    image: golangci/golangci-lint:v2.15.0-alpine
+    commands:
+      - golangci-lint fmt --diff
+
+  - name: lint
+    image: golangci/golangci-lint:v2.15.0-alpine
+    depends_on: [fmt]
+    environment:
+      GOCACHE: /woodpecker/cache/build
+      GOMODCACHE: /woodpecker/cache/mod
+      GOFLAGS: -buildvcs=false
+    commands:
+      - golangci-lint run ./...
+
+  - name: vet
+    image: golang:1.27.5-trixie
+    depends_on: [fmt]
+    environment:
+      GOCACHE: /woodpecker/cache/build
+      GOMODCACHE: /woodpecker/cache/mod
+      GOFLAGS: -buildvcs=false
+    commands:
+      - go vet ./...
+
+  # The race detector needs cgo, and the client's tests need git.
+  - name: test
+    image: golang:1.27.5-trixie
+    depends_on: [vet]
+    environment:
+      GOCACHE: /woodpecker/cache/build
+      GOMODCACHE: /woodpecker/cache/mod
+      GOFLAGS: -buildvcs=false
+    commands:
+      - go test -race ./...
+
+  # Runs after the Go steps: the build writes into internal/frontend/dist, which
+  # the Go packages embed.
+  - name: frontend
+    image: node:24.24.0-alpine3.25
+    depends_on: [lint, test]
+    commands:
+      - cd web
+      - npm ci
+      - npm run lint
+      - npm run typecheck
+      - npm run test
+      - npm run build
+
+  - name: goreleaser
+    image: ghcr.io/goreleaser/goreleaser:v2.20.7
+    depends_on: []
+    environment:
+      GOTOOLCHAIN: go1.27.5+auto
+    commands:
+      - goreleaser check
+      - goreleaser release --snapshot --clean --skip=publish
+
+  # Builds both architectures and pushes nothing. The plugin must be listed in
+  # WOODPECKER_PLUGINS_PRIVILEGED on the Woodpecker server. On tags the image is
+  # built by release.yaml instead.
+  - name: image
+    image: woodpeckerci/plugin-docker-buildx:6
+    depends_on: []
+    settings:
+      repo: skobkin/fleetwork
+      dockerfile: Dockerfile
+      platforms:
+        - linux/amd64
+        - linux/arm64
+      dry_run: true
+    when:
+      - event: [push, pull_request, manual]

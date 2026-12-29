@@ -1,0 +1,71 @@
+# Publishes a release for a tag such as v0.1.0, after ci.yaml passed:
+# the client and plugin to a Forgejo release, the server image to Docker Hub and
+# GHCR. A tag with a suffix, such as v0.2.0-rc1, publishes nothing.
+#
+# Secrets: GITEA_TOKEN, DOCKER_LOGIN, DOCKER_TOKEN, GHCR_LOGIN, GHCR_TOKEN.
+when:
+  - event: tag
+    evaluate: 'CI_COMMIT_TAG matches "^v[0-9]+[.][0-9]+[.][0-9]+$"'
+
+depends_on:
+  - ci
+
+# GoReleaser needs the history since the previous tag. partial defaults to true
+# and would override depth.
+clone:
+  git:
+    image: woodpeckerci/plugin-git
+    settings:
+      depth: 0
+      partial: false
+      tags: true
+
+steps:
+  # Nothing is published for a tag that the plugin manifests don't carry.
+  - name: plugin-version
+    image: alpine:3.25
+    commands:
+      - ci/check-plugin-version.sh "$CI_COMMIT_TAG"
+
+  - name: release-forgejo
+    image: ghcr.io/goreleaser/goreleaser:v2.20.7
+    depends_on: [plugin-version]
+    environment:
+      GOTOOLCHAIN: go1.27.5+auto
+      GITEA_TOKEN:
+        from_secret: GITEA_TOKEN
+    commands:
+      - goreleaser release --clean
+
+  # The plugin's own labels would replace the Dockerfile's. The image tags have
+  # no leading v; the version built in keeps it.
+  - name: release-docker
+    image: woodpeckerci/plugin-docker-buildx:6
+    depends_on: [plugin-version]
+    settings:
+      repo:
+        - skobkin/fleetwork
+        - ghcr.io/skobkin/fleetwork
+      dockerfile: Dockerfile
+      platforms:
+        - linux/amd64
+        - linux/arm64
+      pull_image: true
+      default_labels: false
+      tags:
+        - ${CI_COMMIT_TAG##v}
+        - latest
+      # A mapping: the plugin reads a list as one string.
+      build_args:
+        VERSION: "${CI_COMMIT_TAG}"
+      logins:
+        - registry: https://index.docker.io/v1/
+          username:
+            from_secret: DOCKER_LOGIN
+          password:
+            from_secret: DOCKER_TOKEN
+        - registry: https://ghcr.io
+          username:
+            from_secret: GHCR_LOGIN
+          password:
+            from_secret: GHCR_TOKEN
