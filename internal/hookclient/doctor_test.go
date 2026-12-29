@@ -215,9 +215,20 @@ func TestDoctorKeyFromVariable(t *testing.T) {
 	}
 	write(t, claude, strings.Replace(string(b), testKey, "${FW_TOKEN}", 1))
 
-	if code, out := doctor(e); code != 0 || !strings.Contains(out, "FW_TOKEN is not set here") {
+	if code, out := doctor(e); code != 0 || !strings.Contains(out, "a variable that is not set here") {
 		t.Errorf("unset: code %d\n%s", code, out)
 	}
+	// A default in the header is used while the variable is unset.
+	b, err = os.ReadFile(claude)
+	if err != nil {
+		t.Fatal(err)
+	}
+	write(t, claude, strings.Replace(string(b), "${FW_TOKEN}", "${OTHER_TOKEN:-"+testKey+"}", 1))
+	if code, out := doctor(e); code != 0 || strings.Count(out, "not set here") != 1 {
+		t.Errorf("default: code %d\n%s", code, out)
+	}
+	write(t, claude, strings.Replace(string(b), "${FW_TOKEN}", "${FW_TOKEN:-nonsense}", 1))
+
 	e.vars["FW_TOKEN"] = testKey
 	if code, out := doctor(e); code != 0 || strings.Contains(out, "not set") {
 		t.Errorf("right key: code %d\n%s", code, out)
@@ -226,5 +237,66 @@ func TestDoctorKeyFromVariable(t *testing.T) {
 	code, out := doctor(e)
 	if code != 1 || strings.Count(out, "different key") != 2 || strings.Contains(out, "SECRETKEY") {
 		t.Errorf("wrong key: code %d\n%s", code, out)
+	}
+}
+
+// Settings files are the user's, and a key can end up anywhere in them.
+func TestDoctorNeverPrintsWhatItReads(t *testing.T) {
+	const marker = "XMARKERX9"
+	header := `"Authorization":"Bearer ` + testKey + `"`
+	codexHeader := `http_headers = { "Authorization" = "Bearer ` + testKey + `" }`
+	claude, codex, settings := ".claude.json", filepath.Join(".codex", "config.toml"), filepath.Join(".claude", "settings.json")
+	config := filepath.Join("config", "fleetwork", "client.json")
+	type edit struct{ file, old, repl string } // an empty old replaces the whole file
+	cases := map[string][]edit{
+		"claude key":              {{claude, testKey, marker}},
+		"claude default value":    {{claude, testKey, "${FW_T:-" + marker + "}"}},
+		"claude variable name":    {{claude, testKey, "${" + marker + "}"}},
+		"claude other header":     {{claude, header, `"X-Key":"` + marker + `"`}},
+		"claude user info":        {{claude, "http://", "http://u:" + marker + "@"}},
+		"claude query":            {{claude, "/mcp", "/mcp?key=" + marker}},
+		"claude fragment":         {{claude, "/mcp", "/mcp#" + marker}},
+		"claude not a URL":        {{claude, "http://", marker + ":"}},
+		"claude unparsable URL":   {{claude, "http://", "http://" + marker + " %zz"}},
+		"claude server name":      {{claude, `"fleetwork"`, `"` + marker + `"`}},
+		"claude settings type":    {{settings, "", `{"enabledPlugins":"` + marker + `"}`}},
+		"claude settings syntax":  {{settings, "", marker}},
+		"claude wrong type":       {{claude, "", `{"mcpServers":{"` + marker + `":{"url":5}}}`}},
+		"codex token variable":    {{codex, codexHeader, `bearer_token_env_var = "` + marker + `"`}},
+		"codex key":               {{codex, testKey, marker}},
+		"codex variable headers":  {{codex, codexHeader, `env_http_headers = { "Authorization" = "` + marker + `" }`}},
+		"codex user info":         {{codex, "http://", "http://" + marker + "@"}},
+		"codex query":             {{codex, "/mcp", "/mcp?k=" + marker}},
+		"codex server name":       {{codex, "[mcp_servers.fleetwork]", "[mcp_servers." + marker + "]"}},
+		"codex approval":          {{codex, `"approve"`, `"` + marker + `"`}},
+		"client key":              {{config, testKey, marker}},
+		"client URL user info":    {{config, "http://", "http://" + marker + "@"}},
+		"client URL query":        {{config, `"url": "`, `"url": "http://127.0.0.1/?` + marker + `=`}},
+		"client config syntax":    {{config, "", `{"key":"` + marker}},
+		"client config type":      {{config, "", `{"url":5,"key":["` + marker + `"]}`}},
+		"a whole key in the path": {{claude, "/mcp", "/" + testKey}, {codex, "/mcp", "/" + testKey}},
+	}
+	for name, edits := range cases {
+		t.Run(name, func(t *testing.T) {
+			srv := doctorServer(t, "v1.0.0")
+			e := newTestEnv(t, srv.URL)
+			setUp(t, e, srv.URL)
+			for _, ed := range edits {
+				path := filepath.Join(e.home, ed.file)
+				b, err := os.ReadFile(path)
+				if err != nil || !strings.Contains(string(b), ed.old) {
+					t.Fatalf("%s does not contain %q: %v", ed.file, ed.old, err)
+				}
+				content := ed.repl
+				if ed.old != "" {
+					content = strings.ReplaceAll(string(b), ed.old, ed.repl)
+				}
+				write(t, path, content)
+			}
+			_, out := doctor(e)
+			if strings.Contains(strings.ToUpper(out), marker) || strings.Contains(out, "SECRETKEY") {
+				t.Errorf("printed:\n%s", out)
+			}
+		})
 	}
 }

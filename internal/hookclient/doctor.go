@@ -9,6 +9,7 @@ import (
 	"io"
 	"io/fs"
 	"net/http"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -24,14 +25,40 @@ const (
 	pluginPrefix  = "fleetwork@"
 )
 
+var keyShaped = regexp.MustCompile(`fw_[A-Za-z0-9_-]{9,}`)
+
+// address is what of a URL may be shown: scheme, host and path.
+func address(raw string) string {
+	u, err := url.Parse(raw)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+		return "an address that is not shown, as it is not a web address"
+	}
+
+	return u.Scheme + "://" + u.Host + u.EscapedPath()
+}
+
+// cause drops the address from a transport error.
+func cause(err error) error {
+	var failed *url.Error
+	if errors.As(err, &failed) {
+		return failed.Err
+	}
+
+	return err
+}
+
 // report prints one line per check and remembers whether any failed.
+// Nothing read from a settings file may be printed, as a key can end up in any
+// place there. Addresses are printed without the parts that carry secrets.
 type report struct {
 	out    io.Writer
 	failed bool
 }
 
 func (r *report) line(mark, format string, args ...any) {
-	_, _ = fmt.Fprintf(r.out, "%-5s %s\n", mark, fmt.Sprintf(format, args...))
+	// A key may still sit in an address's path.
+	text := keyShaped.ReplaceAllString(fmt.Sprintf(format, args...), "[key]")
+	_, _ = fmt.Fprintf(r.out, "%-5s %s\n", mark, text)
 }
 
 func (r *report) ok(format string, args ...any)   { r.line("ok", format, args...) }
@@ -95,24 +122,25 @@ func checkConfig(r *report, env Env) (Config, bool) {
 func checkServer(ctx context.Context, r *report, env Env, cfg Config) {
 	resp, err := request(ctx, http.MethodGet, cfg, "/healthz", nil)
 	if err != nil {
-		r.fail("cannot reach %s: %v", cfg.URL, err)
+		// The transport's own message leaves out the address.
+		r.fail("cannot reach %s: %v", address(cfg.URL), cause(err))
 
 		return
 	}
 	_ = resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		r.fail("cannot reach Fleetwork at %s: /healthz answered %d", cfg.URL, resp.StatusCode)
+		r.fail("cannot reach Fleetwork at %s: /healthz answered %d", address(cfg.URL), resp.StatusCode)
 
 		return
 	}
-	r.ok("connected to %s", cfg.URL)
+	r.ok("connected to %s", address(cfg.URL))
 
 	version, status, err := handshake(ctx, env, cfg)
 	switch {
 	case status == http.StatusUnauthorized || status == http.StatusForbidden:
 		r.fail("the server rejected the key; create or replace it on the Machines page")
 	case err != nil:
-		r.fail("the MCP endpoint does not work: %v", err)
+		r.fail("the MCP endpoint does not work: %v", cause(err))
 	default:
 		r.ok("the key is accepted")
 		checkVersions(r, env.Version, version)
@@ -209,26 +237,33 @@ type mcpServer struct {
 	envHeaders bool
 }
 
+var variable = regexp.MustCompile(`\$\{[^}]*\}`)
+
 // checkKey compares the key registered for the MCP server with the client's,
 // printing neither. Claude Code expands ${VAR} in headers; Codex does not.
 func checkKey(r *report, env Env, harness string, s mcpServer, key string, expands bool) {
 	if key == "" {
 		return
 	}
-	var header, unset string
+	var header string
+	unset := false
 	for name, value := range s.Headers {
 		if strings.EqualFold(name, "Authorization") {
 			header = value
 		}
 	}
 	if expands {
-		header = os.Expand(header, func(name string) string {
-			v := env.Getenv(name)
-			if v == "" {
-				unset = name
+		header = variable.ReplaceAllStringFunc(header, func(ref string) string {
+			name, fallback, hasFallback := strings.Cut(ref[2:len(ref)-1], ":-")
+			switch v := env.Getenv(name); {
+			case v != "":
+				return v
+			case hasFallback:
+				return fallback
 			}
+			unset = true
 
-			return v
+			return ""
 		})
 	}
 	switch {
@@ -237,7 +272,7 @@ func checkKey(r *report, env Env, harness string, s mcpServer, key string, expan
 		if v := env.Getenv(s.tokenVar); v != "" {
 			header = "Bearer " + v
 		} else {
-			unset = s.tokenVar
+			unset = true
 		}
 	case s.envHeaders:
 		r.note("%s: cannot check the MCP server's key: its headers come from variables", harness)
@@ -245,8 +280,8 @@ func checkKey(r *report, env Env, harness string, s mcpServer, key string, expan
 		return
 	}
 	switch {
-	case unset != "":
-		r.note("%s: cannot check the MCP server's key: %s is not set here", harness, unset)
+	case unset:
+		r.note("%s: cannot check the MCP server's key: it comes from a variable that is not set here", harness)
 	case header == "":
 		r.fail("%s: the MCP server has no key; add it with the command from the key page", harness)
 	case header != "Bearer "+key:
@@ -256,20 +291,24 @@ func checkKey(r *report, env Env, harness string, s mcpServer, key string, expan
 
 // checkMCP reports on the MCP servers of one harness. The hooks match on the
 // name, so it must be exactly "fleetwork".
-func checkMCP(r *report, harness string, servers map[string]mcpServer, url string) {
-	want := url + "/mcp"
+func checkMCP(r *report, harness string, servers map[string]mcpServer, serverURL string) {
+	want := serverURL + "/mcp"
 	if s, ok := servers[serverName]; ok {
-		if url != "" && strings.TrimRight(s.URL, "/") != want {
-			r.fail("%s: the MCP server fleetwork points to %s, not %s", harness, s.URL, want)
-		} else {
+		switch {
+		case serverURL == "" || strings.TrimRight(s.URL, "/") == want:
 			r.ok("%s: MCP server fleetwork", harness)
+		case strings.TrimRight(address(s.URL), "/") == address(want):
+			r.fail("%s: the address of the MCP server fleetwork has user info, a query or a fragment; use %s",
+				harness, address(want))
+		default:
+			r.fail("%s: the MCP server fleetwork points to %s, not %s", harness, address(s.URL), address(want))
 		}
 
 		return
 	}
-	for name, s := range servers {
-		if url != "" && strings.TrimRight(s.URL, "/") == want {
-			r.fail("%s: the MCP server is called %q; it must be named fleetwork", harness, name)
+	for _, s := range servers {
+		if serverURL != "" && strings.TrimRight(s.URL, "/") == want {
+			r.fail("%s: the MCP server for this address has another name; it must be named fleetwork", harness)
 
 			return
 		}
@@ -301,7 +340,7 @@ func readJSONFile(path string, v any) error {
 // checkClaude reports whether Claude Code has any of Fleetwork set up, after
 // checking what is there.
 func checkClaude(r *report, env Env, cfg Config) bool {
-	url := cfg.URL
+	serverURL := cfg.URL
 	dir, moved := configDir(env, "CLAUDE_CONFIG_DIR", ".claude")
 	mcpFile := filepath.Join(dir, ".claude.json")
 	if !moved {
@@ -314,12 +353,16 @@ func checkClaude(r *report, env Env, cfg Config) bool {
 	var user struct {
 		Servers map[string]mcpServer `json:"mcpServers"`
 	}
-	if err := errors.Join(
-		readJSONFile(filepath.Join(dir, "settings.json"), &settings), readJSONFile(mcpFile, &user),
-	); err != nil {
-		r.fail("Claude Code: cannot read its settings: %v", err)
+	for _, f := range []struct {
+		path string
+		into any
+	}{{filepath.Join(dir, "settings.json"), &settings}, {mcpFile, &user}} {
+		if err := readJSONFile(f.path, f.into); err != nil {
+			// The parser's message can quote the file.
+			r.fail("Claude Code: cannot read %s; check that it is readable and valid JSON", f.path)
 
-		return true
+			return true
+		}
 	}
 	installed, enabled := false, false
 	for name, on := range settings.Plugins {
@@ -330,7 +373,7 @@ func checkClaude(r *report, env Env, cfg Config) bool {
 	}
 	_, server := user.Servers[serverName]
 	for _, s := range user.Servers {
-		server = server || (url != "" && strings.TrimRight(s.URL, "/") == url+"/mcp")
+		server = server || (serverURL != "" && strings.TrimRight(s.URL, "/") == serverURL+"/mcp")
 	}
 	if !installed && !server {
 		r.note("Claude Code: not set up")
@@ -345,7 +388,7 @@ func checkClaude(r *report, env Env, cfg Config) bool {
 	if settings.NoHooking {
 		r.fail("Claude Code: disableAllHooks is true in settings.json, so no hook runs")
 	}
-	checkMCP(r, "Claude Code", user.Servers, url)
+	checkMCP(r, "Claude Code", user.Servers, serverURL)
 	if s, ok := user.Servers[serverName]; ok {
 		checkKey(r, env, "Claude Code", s, cfg.Key, true)
 	}
@@ -355,7 +398,7 @@ func checkClaude(r *report, env Env, cfg Config) bool {
 
 // checkCodex does the same for Codex.
 func checkCodex(r *report, env Env, cfg Config) bool {
-	url := cfg.URL
+	serverURL := cfg.URL
 	dir, _ := configDir(env, "CODEX_HOME", ".codex")
 	b, err := os.ReadFile(filepath.Join(dir, "config.toml")) //nolint:gosec // As above.
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
@@ -366,7 +409,7 @@ func checkCodex(r *report, env Env, cfg Config) bool {
 	c := readCodexConfig(string(b))
 	server := false
 	for name, s := range c.servers {
-		server = server || name == serverName || (url != "" && strings.TrimRight(s.URL, "/") == url+"/mcp")
+		server = server || name == serverName || (serverURL != "" && strings.TrimRight(s.URL, "/") == serverURL+"/mcp")
 	}
 	if !c.installed && !server {
 		r.note("Codex: not set up")
@@ -381,7 +424,7 @@ func checkCodex(r *report, env Env, cfg Config) bool {
 	default:
 		r.ok("Codex: the plugin is enabled and hooks are approved (check /hooks after updates)")
 	}
-	checkMCP(r, "Codex", c.servers, url)
+	checkMCP(r, "Codex", c.servers, serverURL)
 	if s, ok := c.servers[serverName]; ok {
 		checkKey(r, env, "Codex", s, cfg.Key, false)
 		if c.approval != "approve" {
