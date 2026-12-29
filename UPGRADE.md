@@ -1,0 +1,33 @@
+# Upgrading
+
+What needs your attention when you update, newest first. The update steps
+themselves are in [README.md](README.md#updating).
+
+## 0.2.0 (2026-12-30)
+
+### Steps
+
+1. Back up the database. Version 0.2.0 changes it, and 0.1.x can't open it
+   afterwards: going back needs a backup from before the update.
+2. Update the server first.
+3. Update the client and the plugin on each machine. Both are optional.
+4. Reload open browser tabs once.
+
+### Without the new client and plugin
+
+A 0.1.x client keeps working, but:
+
+- command names aren't shown;
+- background agents' reports count as your prompts, so a finished plan is shown
+  as a previous one too early;
+- background agents whose end got lost can stay listed for 30 minutes.
+
+The plugin may update itself before you update anything else. That is safe: the
+hooks never block an agent. Until the server is updated, the turn of a slash
+command may appear only with its first tool call.
+
+### API changes
+
+- A session has `items`, which replaces `item_texts` and `current_item`.
+- `unconfirmed` now comes with the state `quiet`, not `working`.
+- The badges `plan_complete` and `stale` are gone; `left_in_progress` is new.

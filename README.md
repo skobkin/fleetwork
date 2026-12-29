@@ -296,7 +296,8 @@ is reported. Codex asks again after a plugin update changes them, so check
 ## Updating
 
 Update the server first, then each machine. The Machines page flags clients older
-than the server.
+than the server. Read [UPGRADE.md](UPGRADE.md) first: it lists what a new version
+asks of you.
 
 **Client:** download the new archive and `checksums.txt` into an empty folder and
 run there (with `shasum -a 256` on macOS, as above):
@@ -407,7 +408,10 @@ For each hook event the client sends: the event name and time, the client versio
 the harness, the session ID, a sub-agent's ID and type, the working directory (the
 full path), the project name and Git branch, the model, the permission mode, how a
 session started, the tool **name** and call ID, the notification type, whether a
-stop was already blocked, and the number of background tasks.
+stop was already blocked, the number of background tasks, the ID of the prompt,
+the name of a slash command (not its arguments), whether a prompt is a background
+agent's report, the IDs of running background agents, and the ID of an agent an
+`Agent` call started with whether it runs in the background.
 
 The plan tools send what the agent writes into them: the goal, the item texts,
 notes and the reason for a revision.
@@ -441,8 +445,8 @@ one line. Hooks that only report activity add nothing.
   waiting until that call finishes.
 - With several parallel calls of the same tool, a question can stay open until the
   other call ends.
-- A long tool call and a killed machine look the same to the server. After 15
-  minutes without a signal the card is marked as unconfirmed.
+- A long tool call and a killed machine look the same to the server. It waits 2
+  hours, then marks the card as quiet and unconfirmed.
 - Codex doesn't report background tasks when a turn ends, so its session is shown
   as idle while they run.
 - Sub-agents are shown as activity only; they have no plans of their own.

@@ -19,6 +19,8 @@ Call `plan_set` with a `goal` (one line, what the user gets) and `items`.
 
 - An item is one visible outcome, not one command. Usually 3 to 8 items.
 - Item text is a few words, at most 200 characters.
+- Give an item a `kind` if one fits: research, design, code, test, review, docs
+  or release.
 - The reply lists the item IDs. Use those, never invented ones.
 
 ## Statuses
@@ -37,6 +39,7 @@ still working on it.
 
 ## Replanning
 
+- Only the goal changed: send just `goal` in `plan_update`.
 - The same task changed direction: call `plan_set` again, keeping the IDs of the
   items that stay, and give a short `reason`. Unfinished items you leave out are
   cancelled.

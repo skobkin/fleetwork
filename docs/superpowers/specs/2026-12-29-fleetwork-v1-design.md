@@ -47,16 +47,20 @@ The **session** is the main entity; plans are an optional part of it. SQLite tab
 | working | prompt submitted, tool started or finished, or a sub-agent still running |
 | waiting | permission request, input dialog, `AskUserQuestion` |
 | idle | stop, interrupt, stop failure, session start |
-| quiet | was working, but no event for 15 min and no tool in flight |
+| quiet | was working, but no event for 15 min and nothing known to run |
 | ended | session end, `FW_IDLE_END_HOURS` (default 4) idle or quiet, or 24 h waiting |
 
 - **Silence** is measured from the last hook event the server received, by the server's clock.
 - **Questions:** the session waits while any question is open: a permission request, an `AskUserQuestion` or a dialog, of the main agent or a sub-agent. Each is closed when its tool finishes or is denied, when its agent moves on to another tool (a call started at least 3 s later, since Claude reports nothing when you decline), or when its agent's turn or run ends; other tools finishing meanwhile change nothing. A sub-agent's question outlives the main agent's turns, because a background sub-agent may still need you. Session end, and a start other than compaction, close all.
 - **Interrupts:** an interrupt, a stop failure or a new prompt ends the sub-agents the main agent is waiting for (those that started during a still-running `Agent` or `Task` call). Background sub-agents and their questions stay. A call cut off this way may still report its own end afterwards; that doesn't make the session or the sub-agent active again.
-- **Long tool calls:** a running tool keeps the session "working" for up to 2 h. Hooks can't tell a long build from a killed machine, so after 15 min without any event the card is shown as unconfirmed ("no signal for 22 min, running Bash") and looks clearly different from a live one.
-- **Background work:** if a turn ends while background tasks are still running, the session stays "working" (unconfirmed after 15 min) and the stop is not blocked. Claude Code lists such tasks in its stop event; Codex doesn't, so there the session becomes idle.
+- **Long tool calls:** a running tool keeps the session "working" for up to 2 h. Hooks can't tell a long build from a killed machine.
+- **Unconfirmed:** when a 2 h limit drops work (a tool, background tasks, a listed sub-agent) from a session that has been silent for 15 min or more, and nothing is left running, the session becomes quiet and unconfirmed, even if its turn had ended. A tool dropped for its age while other events keep coming doesn't count.
+- **Background work:** if a turn ends while background tasks are still running, the session stays "working" and the stop is not blocked. Claude Code lists such tasks in its stop event; Codex doesn't, so there the session becomes idle. When the list is complete, running sub-agents it leaves out end at once (unless heard from after the stop was sent), those in it are kept or added, and they are not counted a second time as tasks.
+- **Background reports** arrive as prompts. During a turn one is only activity. After a turn it starts a new one, but keeps the command, the plan and the other sub-agents as they are.
+- **Commands and plan mode:** the card shows the slash command of the last prompt, and whether the main agent is in plan mode. Codex doesn't say either.
+- **Finished:** a session is finished when it is idle after a stop that went through, with no plan item open. A prompt, a report, a tool call of the main agent, an interrupt, a stop failure or a new start takes that back. Silence never sets it.
 - **Late events:** each event carries the client's start time, and an older event never overwrites a newer state of the same agent (the main agent or one sub-agent). Their hooks run separately, so times of different agents are not compared. A session end counts even if it arrives late, unless a newer prompt or session start (not the one after compaction) has already come in.
-- **Lost endings:** a sub-agent with no activity for 30 min counts as finished; with a tool in flight it gets the same 2 h as the main agent, and with an open question the same 24 h. A waiting session is unpinned after 4 h.
+- **Lost endings:** a sub-agent ends when it hands its report back (`SubagentHandback`), when the `Agent` call that spawned it returns as completed in the foreground, and when a stop's list leaves it out. One with no activity for 30 min counts as finished; if a stop listed it, or with a tool in flight, it gets the same 2 h as the main agent, and with an open question the same 24 h. A waiting session is unpinned after 4 h.
 - **Reopening:** any new event reopens an ended session, except the end of a sub-agent, which can arrive while the session closes, and the late end of a call that was still running at a session end event. After a timeout, the end of such a call does reopen the session. Clear and fork create a new one.
 - **Context:** after compaction or resume, the current plan is put back into the agent's context. It is framed as data recorded by Fleetwork, not instructions, and every value is a JSON string, so stored text can't end its quoting or start a line. Only open items are listed. The text stays within 8,000 bytes (the client cuts off at 8 KiB); items that don't fit are counted instead.
 
@@ -69,13 +73,14 @@ The **session** is the main entity; plans are an optional part of it. SQLite tab
 | Event | Claude | Codex | Effect |
 |---|---|---|---|
 | `SessionStart` (`startup`, `resume`, `clear`, `compact`, `fork`) | yes | yes (`startup` and `resume` seen) | register, idle; `compact` keeps the current state; injects the instruction or current plan |
-| `UserPromptSubmit` | yes | yes | working; new user turn |
+| `UserPromptSubmit` | yes | yes | working; new user turn, or a background report |
+| `UserPromptExpansion` | yes | no | records the slash command; no state change |
 | `PreToolUse` | yes | yes | working, tool in flight; `AskUserQuestion` sets waiting |
-| `PostToolUse`, `PostToolUseFailure` | yes | `PostToolUse` only | working, tool finished |
+| `PostToolUse`, `PostToolUseFailure` | yes | `PostToolUse` only | working, tool finished; a handback or a completed foreground `Agent` call ends the sub-agent |
 | `PermissionRequest` | yes | yes | waiting |
 | `Notification` (`permission_prompt`, `elicitation_dialog`, `elicitation_url_dialog`, `agent_needs_input`) | documented | no | waiting |
 | `SubagentStart`, `SubagentStop` | yes | yes | sub-agent list; an unknown `SubagentStop` is ignored (compaction sends one) |
-| `Stop` | yes | yes | idle, or working if background tasks remain |
+| `Stop` | yes | yes | idle, or working if background tasks remain; lists background agents (Claude) |
 | `StopFailure`, `Interrupt` | documented | `Interrupt` documented | idle |
 | `SessionEnd` | yes | yes | ended |
 
@@ -85,10 +90,11 @@ The **session** is the main entity; plans are an optional part of it. SQLite tab
 - "Documented" events were not triggered in the live test and must be handled tolerantly.
 
 ### MCP tools (`/mcp`, stateless streamable HTTP)
-- **`plan_set`** `{goal, items:[{id?, text, status?}], reason?}`: creates or revises the plan.
+- **`plan_set`** `{goal, items:[{id?, text, status?, kind?}], reason?}`: creates or revises the plan.
   - **Revision** (at least one known item ID, plan not finished): known IDs keep their history; omitted unfinished items become `cancelled`; finished items stay as they are.
   - **New plan** (no known IDs, or the current plan is finished): the old plan is archived with its history, and any unfinished items in it become `cancelled`.
-- **`plan_update`** `{updates:[{id, status?, text?, note?}], add?:[{text, after_id?}]}`: ticks or edits items.
+- **`plan_update`** `{updates?:[{id, status?, text?, note?, kind?}], add?:[{text, after_id?, kind?}], goal?}`: ticks or edits items and the goal. A changed goal counts as a revision. A goal for a finished plan is refused.
+- **Item kind:** `research`, `design`, `code`, `test`, `review`, `docs` or `release`. Unknown values are ignored; revising an item without a kind keeps the old one.
 
 Models invent IDs such as `1` and `2` on their first call (seen in both harnesses). Unknown IDs in `plan_set` are ignored and the server assigns its own; in `plan_update` they are an error that lists the valid IDs.
 
@@ -107,7 +113,7 @@ Go instead of `sh` + `jq`: it is testable, shares types with the server, and nee
 
 - **Commands:** `configure` (saves URL and key to `~/.config/fleetwork/`, mode `0600`), `hook claude|codex`, `doctor`.
 - **Distribution:** Forgejo releases, built by GoReleaser for Linux and macOS (amd64, arm64) with `checksums.txt`. The Machines page flags clients older than the server.
-- **Privacy:** sends only an allowlist: event, IDs, cwd, project, branch, model, permission mode, tool-use ID, tool **name**, notification type, sub-agent type, number of background tasks. Never prompts, tool inputs or outputs, or messages.
+- **Privacy:** sends only an allowlist: event, IDs, cwd, project, branch, model, permission mode, tool-use ID, tool **name**, notification type, sub-agent type, number of background tasks, prompt ID, slash command name, the IDs of background and spawned agents, and flags saying that a prompt is a background report, that the list of agents is complete and that a spawned agent runs in the background. Never prompts, command arguments, tool inputs or outputs, or messages.
 - **Cost:** every tool start and finish is sent, with its ID so parallel tools are tracked separately. Starts run in the background and don't delay the agent; a finish waits for the reply, because it can carry the reminder.
 - **Failure:** 2 s limit, always exits 0. After a failure, routine tool events pause for 60 s. State changes and the hook for our own tools are always sent.
 - **Checks:** `doctor` tests the connection, key, versions, hooks, and that the MCP server is named `fleetwork`, which the hooks depend on.
@@ -122,13 +128,14 @@ One plugin (`plugin/`) for both harnesses with the hooks and a short skill. Hook
 ### Enforcement
 - **Session start:** a short instruction (under 150 tokens): plan multi-step work, tick as you go, skip Q&A.
 - **Reminder:** once, after 8 tool calls by the main agent with no plan. Finishing a plan re-arms it for the next task. Not in plan mode, and sub-agent calls don't count.
+- **Note:** the first prompt after a finished plan says that the plan is still shown and asks for a new one for multi-step work. It takes the place of the reminder. In plan mode there is no note, and the reminder follows after it.
 - **Stop:** blocked at most once per user turn, if items are `in_progress`. Not when `stop_hook_active` is set, or sub-agents or background tasks are running. The message says to set the item to `done` or `blocked` and then stop, not to continue working, so an agent that is asking you a question doesn't carry on without the answer.
 - **Sub-agents:** told at start not to use the plan tools.
 
 ### Web UI
 - **Overview:** cards with goal, progress, counts, state, badges, running sub-agents, last update. Waiting sessions are pinned on top. Sessions with no plan and fewer than 8 tool calls (scripted or trivial runs) sit in a collapsed group, and a "with plan only" filter hides all sessions without one. Group by machine, project, harness or none; filter by the same fields and state; sort by last change (default), start or progress. Search covers goals, with a switch for item text.
 - **Details:** current plan with per-item times, notes and struck-through cancelled items; earlier plans collapsed; sub-agents; timeline; copyable, shell-quoted resume command.
-- **Badges:** no plan, plan complete (work continues after the last item), stale (item in progress over 30 min), bulk-ticked (3+ items finished within 5 s).
+- **Badges:** no plan (not in plan mode or during a command), left in progress (idle or quiet with an item in progress), bulk-ticked (3+ items finished within 5 s).
 - **History:** ended sessions, deleted after `FW_RETENTION_DAYS` (default 30).
 - **Machines:** add a machine, replace or revoke its key; shows last use and client version. See below.
 - **Live updates:** WebSocket sends a snapshot, then changes; reconnects with backoff and shows connection status.

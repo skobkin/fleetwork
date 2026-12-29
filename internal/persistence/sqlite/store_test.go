@@ -529,6 +529,18 @@ func TestUpgradeFromVersionTwo(t *testing.T) {
 	}
 }
 
+// An older server must not write to a database it does not know.
+func TestNewerSchemaIsRefused(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "f.db")
+	s := openStore(t, path)
+	if _, err := s.write.ExecContext(ctx, "PRAGMA user_version = 4"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Open(ctx, path); err == nil || !strings.Contains(err.Error(), "newer than this program") {
+		t.Errorf("opened: %v", err)
+	}
+}
+
 func TestConcurrentCallsLoseNothing(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "f.db")
 	stores := []*Store{openStore(t, path), openStore(t, path)}

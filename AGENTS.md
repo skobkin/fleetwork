@@ -34,13 +34,23 @@ npm ci && npm run lint && npm run typecheck && npm run test && npm run build
   `internal/config` and the table in README.md.
 - Secrets never appear in logs or errors.
 - `fleetwork-client` uses only the standard library and `internal/hookproto`.
-- No prompt text, tool input or output, or agent message leaves the client.
+- No prompt text, tool input or output, or agent message leaves the client. Of a
+  prompt only its ID, a slash command's name and whether it is a background
+  report are sent; of agents, their IDs and types.
 - Agent text is untrusted: render it as plain text and limit its length.
 - The API contract is shared through `internal/contract/testdata`, which the Go,
   frontend and client tests read.
 - The setup commands exist in `web/src/lib/setup.ts`, README.md and, for file
   names, `.goreleaser.yaml`. Change them together.
 - English comments, Conventional Commits.
+- Update UPGRADE.md in the same PR as any breaking change: a required client or
+  plugin update, a changed setting or API, a manual step, or a database an older
+  server can't open. Agree the next version and its date with the user before
+  adding a section; never choose them alone, and never write "unreleased", "not
+  released yet" or the like. One section per version: if the next version already
+  has one with the agreed version and date, merge further changes into its notes
+  and steps instead of adding another notice; if the date moved, agree on the new
+  one and change it there.
 
 ## Woodpecker settings
 

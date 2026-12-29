@@ -609,3 +609,26 @@ func TestNoPlanBadgeNeedsAPromptToPlanFor(t *testing.T) {
 	r.apply(hookproto.EventUserPromptExpansion, command("review", "p1"))
 	wantBadges(t, r)
 }
+
+// A 0.1.x client sends none of the new fields.
+func TestOlderClient(t *testing.T) {
+	// A background report looks like a prompt, so the plan is over at once.
+	r := in(t, StateWorking)
+	done(t, r)
+	r.apply(hookproto.EventStop, background(1))
+	r.apply(hookproto.EventUserPromptSubmit)
+	if !r.s.Plan.Rearmed {
+		t.Error("not taken for a prompt")
+	}
+
+	// A background agent whose end got lost stays for 30 minutes.
+	r = in(t, StateWorking)
+	r.apply(hookproto.EventSubagentStart, agent("a1"))
+	r.apply(hookproto.EventStop)
+	r.wait(SubagentTimeout - 2*time.Second) // since its start
+	r.sweep()
+	r.wantRunning("a1")
+	r.wait(time.Second)
+	r.sweep()
+	r.wantRunning()
+}
