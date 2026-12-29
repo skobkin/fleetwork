@@ -1,4 +1,4 @@
-# Fleetwork
+# Fleetwork [![build status](https://ci.skobk.in/api/badges/skobkin/fleetwork/status.svg?events=push%2Ctag)](https://ci.skobk.in/repos/skobkin/fleetwork)
 
 A self-hosted dashboard for coding agents. Claude Code and Codex sessions on all
 your machines appear as cards with their plan, progress and state (working,
