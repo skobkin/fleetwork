@@ -171,3 +171,22 @@ func TestPublicURL(t *testing.T) {
 		}
 	}
 }
+
+// The file may hold what `fleetwork hash-password` printed.
+func TestPasswordHashFileAsPrinted(t *testing.T) {
+	hash := testHash(t)
+	for _, content := range []string{
+		"FW_PASSWORD_HASH='" + hash + "'\n",
+		"FW_PASSWORD_HASH=" + hash,
+		"FW_PASSWORD_HASH=\"" + hash + "\"\r\n",
+	} {
+		file := filepath.Join(t.TempDir(), "hash")
+		if err := os.WriteFile(file, []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		c, err := Load([]string{"FW_PUBLIC_URL=https://fw.example.com", "FW_PASSWORD_HASH_FILE=" + file})
+		if err != nil || !c.PasswordHash.Verify("correct horse") {
+			t.Errorf("%.20q: %v", content, err)
+		}
+	}
+}

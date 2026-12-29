@@ -199,7 +199,7 @@ func passwordHash(value, file string) (ui.Hash, error) {
 
 			return ui.Hash{}, fmt.Errorf("%s: cannot read the file: %w", name, err)
 		}
-		value = strings.TrimSpace(string(data))
+		value = fromEnvLine(string(data))
 	}
 	h, err := ui.ParseHash(value)
 	if err != nil {
@@ -207,6 +207,18 @@ func passwordHash(value, file string) (ui.Hash, error) {
 	}
 
 	return h, nil
+}
+
+// fromEnvLine accepts a file with the bare hash, or with the line that
+// `fleetwork hash-password` prints.
+func fromEnvLine(content string) string {
+	v := strings.TrimSpace(content)
+	v, ok := strings.CutPrefix(v, "FW_PASSWORD_HASH=")
+	if ok && len(v) > 1 && (v[0] == '\'' || v[0] == '"') && v[len(v)-1] == v[0] {
+		v = v[1 : len(v)-1]
+	}
+
+	return v
 }
 
 func prefixes(list string) ([]netip.Prefix, error) {
