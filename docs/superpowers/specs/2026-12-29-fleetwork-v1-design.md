@@ -157,7 +157,7 @@ Only `Bearer` is accepted. It is what the MCP specification uses; `token` is a G
 
 ### Auth
 **User**
-- `FW_PASSWORD_HASH` (Argon2id, standard PHC format) or `FW_PASSWORD_HASH_FILE`; the app refuses to start without one. `fleetwork hash-password` prints a correctly quoted `.env` line, because Compose would otherwise expand `$`.
+- `FW_PASSWORD_HASH` (Argon2id, standard PHC format) or `FW_PASSWORD_HASH_FILE`; the app refuses to start without one. `fleetwork hash-password` prints a correctly quoted `.env` line, because Compose would otherwise expand `$`. It refuses a password of fewer than 12 characters, since the login limits still allow about 28,800 guesses a day.
 - Hashing uses 64 MiB per attempt, so only one login check runs at a time, and hashes with extreme parameters are refused at startup. This stops login floods from exhausting memory.
 - Random session token in a `__Host-` cookie (HttpOnly, Secure, SameSite=Strict); only its hash is stored. Changing the password hash ends all sessions. Sessions end after 7 idle days or 30 days in total, both configurable; an open live connection counts as use.
 - Login limits apply before a hashing slot is taken; proxy headers are trusted only from `FW_TRUSTED_PROXIES`, and one warning is logged when another peer sends `X-Forwarded-For`, because then everybody shares its address.

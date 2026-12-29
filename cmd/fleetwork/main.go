@@ -14,6 +14,7 @@ import (
 	"strings"
 	"syscall"
 	"time"
+	"unicode/utf8"
 
 	"golang.org/x/term"
 
@@ -58,13 +59,17 @@ func run(ctx context.Context, args, environ []string, stdin io.Reader, stdout, s
 	}
 }
 
+// minPasswordLength keeps the password out of reach of the guesses the login
+// limits still allow, about 28,800 a day.
+const minPasswordLength = 12
+
 func hashPassword(stdin io.Reader, stdout, stderr io.Writer) error {
 	pw, err := readPassword(stdin, stderr)
 	if err != nil {
 		return err
 	}
-	if pw == "" {
-		return errors.New("the password is empty")
+	if utf8.RuneCountInString(pw) < minPasswordLength {
+		return fmt.Errorf("the password must have at least %d characters", minPasswordLength)
 	}
 	hash, err := ui.HashPassword(pw)
 	if err != nil {

@@ -45,6 +45,27 @@ func TestHashPasswordEmpty(t *testing.T) {
 	}
 }
 
+// Guessing is only rate-limited, so a short password would not last. Length is
+// counted in characters.
+func TestHashPasswordLength(t *testing.T) {
+	for pw, ok := range map[string]bool{
+		"a":                     false,
+		"elevenchars":           false,
+		strings.Repeat("ü", 11): false, // 22 bytes
+		"twelve chars":          true,
+		strings.Repeat("ü", 12): true,
+	} {
+		var out bytes.Buffer
+		err := run(context.Background(), []string{"hash-password"}, nil, strings.NewReader(pw+"\n"), &out, io.Discard)
+		switch {
+		case ok && err != nil:
+			t.Errorf("%q: %v", pw, err)
+		case !ok && (err == nil || err.Error() != "the password must have at least 12 characters" || out.Len() != 0):
+			t.Errorf("%q: %v, %q", pw, err, out.String())
+		}
+	}
+}
+
 func TestUnknownCommand(t *testing.T) {
 	for _, args := range [][]string{nil, {"nope"}} {
 		if err := run(context.Background(), args, nil, strings.NewReader(""), io.Discard, io.Discard); err == nil {
