@@ -1,9 +1,11 @@
 package mcpserver_test
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -42,16 +44,23 @@ func newServer(t *testing.T) *server {
 	t.Cleanup(func() { _ = store.Close() })
 	clock := func() time.Time { return now }
 	svc := fleet.New(store, fleet.Config{IdleEnd: time.Hour, Retention: time.Hour}, clock, nil)
-	ts := httptest.NewServer(httpapi.NewRouter(httpapi.Deps{
+	s := &server{path: path, store: store, svc: svc}
+	ts := httptest.NewServer(s.router(svc))
+	t.Cleanup(ts.Close)
+	s.url = ts.URL + "/mcp"
+
+	return s
+}
+
+// router serves the tools of svc behind the machine authentication.
+func (s *server) router(svc *fleet.Service) http.Handler {
+	return httpapi.NewRouter(httpapi.Deps{
 		RequireMachine: machinekey.Require(machinekey.Config{
-			Store: store, Clock: clock, Attach: httpapi.WithMachine, Refuse: httpapi.WriteProblem,
+			Store: s.store, Clock: func() time.Time { return now }, Attach: httpapi.WithMachine, Refuse: httpapi.WriteProblem,
 			PerSecond: httpapi.RatePerSecond, Burst: httpapi.RateBurst,
 		}),
 		MCP: mcpserver.New(svc),
-	}))
-	t.Cleanup(ts.Close)
-
-	return &server{path: path, url: ts.URL + "/mcp", store: store, svc: svc}
+	})
 }
 
 // machine adds a machine with one session "s1" and returns its ID and key.
@@ -361,5 +370,110 @@ func TestStampNames(t *testing.T) {
 	})
 	if !isError || !strings.Contains(text, "main agent") {
 		t.Errorf("%q %v", text, isError)
+	}
+}
+
+// A batch would run many writes on the one request that the rate limit counts.
+func TestBatchRefused(t *testing.T) {
+	s := newServer(t)
+	_, key := s.machine(t, "one")
+	message := `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"plan_set","arguments":` +
+		`{"goal":"g","items":[{"text":"a"}],"_fw_session":"s1","_fw_harness":"claude"}}}`
+	for _, version := range []string{"", "2025-03-26", "2025-06-18", "2025-11-25"} {
+		for _, lead := range []string{"", " \r\n\t "} {
+			res := s.post(t, key, lead+"["+message+","+strings.Replace(message, `"id":1`, `"id":2`, 1)+"]",
+				func(r *http.Request) {
+					if version != "" {
+						r.Header.Set("Mcp-Protocol-Version", version)
+					}
+				})
+			if res.status != http.StatusBadRequest {
+				t.Errorf("version %q, lead %q: status %d, %q", version, lead, res.status, res.body)
+			}
+		}
+	}
+	s.noPlan(t)
+}
+
+func (s *server) noPlan(t *testing.T) {
+	t.Helper()
+	records, err := s.store.ActiveSessions(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, r := range records {
+		if r.Plan != nil {
+			t.Errorf("a plan was saved: %+v", r.Plan)
+		}
+	}
+}
+
+// Only the first of several messages in one body may run.
+func TestConcatenatedMessages(t *testing.T) {
+	s := newServer(t)
+	_, key := s.machine(t, "one")
+	message := `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"plan_update","arguments":` +
+		`{"add":[{"text":"a"}],"_fw_session":"s1","_fw_harness":"claude"}}}`
+	if text, isError := call(t, s.connect(t, key), "plan_set",
+		stamped(map[string]any{"goal": "g", "items": []any{map[string]any{"text": "a"}}})); isError {
+		t.Fatal(text)
+	}
+	s.post(t, key, message+message+"\n"+message)
+	records, err := s.store.ActiveSessions(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n := len(records[0].Plan.Items); n > 2 {
+		t.Errorf("%d items", n)
+	}
+}
+
+// The stamps count only under their exact names, whatever a model adds.
+func TestLookalikeStamps(t *testing.T) {
+	s := newServer(t)
+	_, key := s.machine(t, "one")
+	const plan = `"goal":"g","items":[{"text":"a"}]`
+	const stamps = `"_fw_session":"s1","_fw_harness":"claude"`
+	for name, args := range map[string]string{
+		"long s":           stamps + `,"_fw_ſession":"s9"`,
+		"capitals":         stamps + `,"_FW_AGENT":""`,
+		"long s first":     `"_fw_ſession":"s1",` + stamps,
+		"only a lookalike": `"_fw_ſession":"s1","_fw_harness":"claude"`,
+		"escaped":          stamps + `,"_fw_\u017fession":"s9"`,
+		"twice":            stamps + `,"_fw_session":"s1"`,
+		"agent cleared":    stamps + `,"_fw_agent":"a1","_fw_agent":""`,
+	} {
+		res := s.post(t, key, `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"plan_set","arguments":{`+
+			plan+`,`+args+`}}}`)
+		if res.status != http.StatusOK || !strings.Contains(res.body, `"isError":true`) {
+			t.Errorf("%s: status %d, %q", name, res.status, res.body)
+		}
+	}
+	s.noPlan(t)
+}
+
+// The SDK runs tools in its own goroutine, where a panic would end the process.
+func TestPanicInTool(t *testing.T) {
+	var logged bytes.Buffer
+	previous := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logged, nil)))
+	t.Cleanup(func() { slog.SetDefault(previous) })
+
+	s := newServer(t)
+	_, key := s.machine(t, "one")
+	// Without a service the tool panics.
+	ts := httptest.NewServer(s.router(nil))
+	t.Cleanup(ts.Close)
+	s.url = ts.URL + "/mcp"
+	session := s.connect(t, key)
+	for range 2 {
+		text, isError := call(t, session, "plan_set",
+			stamped(map[string]any{"goal": "SECRET", "items": []any{map[string]any{"text": "SECRET"}}}))
+		if !isError || text != "Fleetwork could not save the plan." {
+			t.Errorf("%q %v", text, isError)
+		}
+	}
+	if !strings.Contains(logged.String(), "panic") || strings.Contains(logged.String(), "SECRET") {
+		t.Errorf("log: %s", logged.String())
 	}
 }
