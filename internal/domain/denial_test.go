@@ -1,6 +1,8 @@
 package domain
 
 import (
+	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -154,6 +156,194 @@ func TestCutOffCallDoesNotResumeWork(t *testing.T) {
 	r.apply(hookproto.EventUserPromptSubmit)
 	r.apply(hookproto.EventPostToolUseFailure, tool("Bash"), use("cut"))
 	r.want(StateWorking)
+}
+
+// closedBy starts a call and ends its turn.
+func closedBy(event string) func(r *rig) {
+	return func(r *rig) {
+		r.pre("Bash", "cut")
+		r.apply(event)
+	}
+}
+
+// A call still open when its session ended reports its own end while the session
+// closes. That is no new work, so the session stays ended.
+func TestCallEndedAfterSessionEndDoesNotReopen(t *testing.T) {
+	for _, finish := range []string{
+		hookproto.EventPostToolUse, hookproto.EventPostToolUseFailure, hookproto.EventPermissionDenied,
+	} {
+		for name, c := range map[string]struct {
+			setup func(r *rig)
+			late  []opt
+		}{
+			"main agent": {
+				func(r *rig) { r.pre("Bash", "cut") },
+				[]opt{tool("Bash"), use("cut")},
+			},
+			"foreground sub-agent": {
+				func(r *rig) {
+					r.pre("Agent", "call")
+					r.apply(hookproto.EventSubagentStart, agent("a1"))
+					r.pre("Bash", "cut", agent("a1"))
+				},
+				[]opt{agent("a1"), tool("Bash"), use("cut")},
+			},
+			"background sub-agent": {
+				func(r *rig) {
+					r.apply(hookproto.EventSubagentStart, agent("a1"))
+					r.pre("Bash", "cut", agent("a1"))
+					r.apply(hookproto.EventStop)
+				},
+				[]opt{agent("a1"), tool("Bash"), use("cut")},
+			},
+			"interrupted before the end": {closedBy(hookproto.EventInterrupt), []opt{tool("Bash"), use("cut")}},
+			"failed before the end":      {closedBy(hookproto.EventStopFailure), []opt{tool("Bash"), use("cut")}},
+			"stopped before the end":     {closedBy(hookproto.EventStop), []opt{tool("Bash"), use("cut")}},
+		} {
+			r := in(t, StateWorking)
+			c.setup(r)
+			r.apply(hookproto.EventSessionEnd)
+			calls := r.s.ToolCalls
+			r.apply(finish, c.late...)
+			if r.s.State != StateEnded || r.s.EndedAt == nil || r.s.running() {
+				t.Errorf("%s, %s: %s %+v", name, finish, r.s.State, r.s.Subagents)
+			}
+			// It is still counted, like any finished call of the main agent.
+			counted := 0
+			if finish != hookproto.EventPermissionDenied && !strings.HasSuffix(name, "sub-agent") {
+				counted = 1
+			}
+			if got := r.s.ToolCalls - calls; got != counted {
+				t.Errorf("%s, %s: counted %d calls, want %d", name, finish, got, counted)
+			}
+		}
+
+		// A resumed session stays idle until it really works again.
+		r := in(t, StateWorking)
+		r.pre("Bash", "cut")
+		r.apply(hookproto.EventSessionEnd)
+		r.apply(hookproto.EventSessionStart, source("resume"))
+		r.apply(finish, tool("Bash"), use("cut"))
+		if r.s.State != StateIdle {
+			t.Errorf("%s after resume: %s", finish, r.s.State)
+		}
+		r.pre("Bash", "next")
+		r.want(StateWorking)
+	}
+}
+
+func TestNewActivityReopensAnEndedSession(t *testing.T) {
+	for name, c := range map[string]struct {
+		event string
+		opts  []opt
+		want  State
+	}{
+		"unseen call":       {hookproto.EventPostToolUse, []opt{tool("Bash"), use("unseen")}, StateWorking},
+		"unseen failure":    {hookproto.EventPostToolUseFailure, []opt{tool("Bash"), use("unseen")}, StateWorking},
+		"unseen denial":     {hookproto.EventPermissionDenied, []opt{tool("Bash"), use("unseen")}, StateWorking},
+		"call without ID":   {hookproto.EventPostToolUse, []opt{tool("Bash")}, StateWorking},
+		"new call":          {hookproto.EventPreToolUse, []opt{tool("Bash"), use("next")}, StateWorking},
+		"new prompt":        {hookproto.EventUserPromptSubmit, nil, StateWorking},
+		"resume":            {hookproto.EventSessionStart, []opt{source("resume")}, StateIdle},
+		"stop":              {hookproto.EventStop, nil, StateIdle},
+		"sub-agent's call":  {hookproto.EventPostToolUse, []opt{agent("a1"), tool("Bash"), use("unseen")}, StateWorking},
+		"another sub-agent": {hookproto.EventSubagentStart, []opt{agent("a2")}, StateWorking},
+	} {
+		r := in(t, StateWorking)
+		r.pre("Bash", "cut")
+		r.apply(hookproto.EventSessionEnd)
+		r.apply(c.event, c.opts...)
+		if r.s.State != c.want {
+			t.Errorf("%s: %s, want %s", name, r.s.State, c.want)
+		}
+	}
+}
+
+// A timeout or a revoked key only guesses that the session is over, so a call
+// finishing afterwards shows that it is alive.
+func TestCallEndedAfterAGuessedEndReopens(t *testing.T) {
+	sweep := func(r *rig) { r.wait(WaitingEndAfter).sweep() }
+	revoke := func(r *rig) { End(r.s, r.now) }
+	for name, end := range map[string]func(r *rig){"timeout": sweep, "end": revoke} {
+		for who, by := range map[string][]opt{"main agent": nil, "sub-agent": {agent("a1")}} {
+			r := in(t, StateWorking)
+			if by != nil {
+				r.apply(hookproto.EventSubagentStart, by...)
+			}
+			r.pre("Bash", "b1", by...)
+			r.ask("Bash", by...)
+			end(r)
+			r.want(StateEnded)
+			r.post("Bash", "b1", by...)
+			if r.s.State != StateWorking {
+				t.Errorf("%s, %s: %s", name, who, r.s.State)
+			}
+		}
+	}
+
+	// A start that arrives after a timeout was not overtaken by any end.
+	r := in(t, StateIdle)
+	sent := r.client()
+	r.wait(idleEnd).sweep()
+	r.want(StateEnded)
+	r.pre("Bash", "b1", sentAt(sent))
+	r.post("Bash", "b1")
+	r.want(StateWorking)
+}
+
+// The start of a call may arrive after the event that closed it. Its finish is
+// then as late as that of a call that was open at the time.
+func TestOvertakenStartIsClosed(t *testing.T) {
+	for end, want := range map[string]State{
+		hookproto.EventSessionEnd: StateEnded,
+		hookproto.EventInterrupt:  StateIdle,
+	} {
+		for who, by := range map[string][]opt{"main agent": nil, "sub-agent": {agent("a1")}} {
+			r := in(t, StateWorking)
+			if by != nil {
+				r.pre("Agent", "call")
+				r.apply(hookproto.EventSubagentStart, by...)
+			}
+			sent := r.client().Add(500 * time.Millisecond)
+			r.apply(end)
+			r.pre("Bash", "b1", append([]opt{sentAt(sent)}, by...)...)
+			r.post("Bash", "b1", by...)
+			if r.s.State != want || r.s.running() || len(r.s.Tools) != 0 {
+				t.Errorf("%s, %s: %s %+v %+v", end, who, r.s.State, r.s.Tools, r.s.Subagents)
+			}
+		}
+	}
+
+	// A new prompt overtakes a start too, but its turn goes on.
+	r := in(t, StateWorking)
+	sent := r.client().Add(500 * time.Millisecond)
+	r.apply(hookproto.EventUserPromptSubmit)
+	r.pre("Bash", "b1", sentAt(sent))
+	r.wait(UnconfirmedAfter).sweep()
+	r.want(StateQuiet)
+	r.post("Bash", "b1")
+	r.want(StateWorking)
+}
+
+// The reminder is given once, so a call that is over must not use it up.
+func TestCutOffCallIsNotReminded(t *testing.T) {
+	for _, end := range []string{hookproto.EventInterrupt, hookproto.EventSessionEnd} {
+		r := in(t, StateWorking)
+		for i := range reminderAfter - 1 {
+			r.pre("Bash", strconv.Itoa(i))
+			r.post("Bash", strconv.Itoa(i))
+		}
+		r.pre("Bash", "cut")
+		r.apply(end)
+		if reply, _ := r.apply(hookproto.EventPostToolUse, tool("Bash"), use("cut")); reply.Context != "" || r.s.Reminded {
+			t.Errorf("%s: reminded on a closed call: %q", end, reply.Context)
+		}
+		r.apply(hookproto.EventUserPromptSubmit)
+		r.pre("Bash", "next")
+		if reply, _ := r.apply(hookproto.EventPostToolUse, tool("Bash"), use("next")); reply.Context != ReminderText {
+			t.Errorf("%s: no reminder with the next call: %q", end, reply.Context)
+		}
+	}
 }
 
 func TestParallelCallOfTheSameTool(t *testing.T) {

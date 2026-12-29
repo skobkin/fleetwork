@@ -162,6 +162,10 @@ func ApplyEvent(s *Session, e hookproto.Event, now time.Time) (hookproto.Reply, 
 		s.answer(e)
 	case hookproto.EventPreToolUse:
 		ignored = s.startIsObsolete(e)
+		if ignored {
+			// The call may still report its end.
+			s.finishTool(e.ToolUseID)
+		}
 		s.moveOn(e)
 	case hookproto.EventUserPromptSubmit, hookproto.EventStop, hookproto.EventStopFailure, hookproto.EventInterrupt,
 		hookproto.EventSessionEnd:
@@ -196,7 +200,7 @@ func ApplyEvent(s *Session, e hookproto.Event, now time.Time) (hookproto.Reply, 
 		reply.Context = startContext(s, e.Source)
 	case e.Event == hookproto.EventSubagentStart:
 		reply.Context = SubagentText
-	case t.remind(e):
+	case !ignored && t.remind(e):
 		reply.Context = ReminderText
 	}
 
@@ -307,7 +311,8 @@ func (t *transition) apply(e hookproto.Event) (block string) {
 	if e.Event == hookproto.EventSubagentStop && (s.State == StateEnded || s.subagent(e.AgentID) == nil) {
 		return ""
 	}
-	// Any other new event reopens an ended session.
+	// Any other new event reopens an ended session. The late end of a call that
+	// SessionEnd closed does not get here: see wasCutOff.
 	if s.State == StateEnded {
 		s.State = StateIdle
 	}
@@ -361,6 +366,10 @@ func (t *transition) apply(e hookproto.Event) (block string) {
 	case hookproto.EventSessionEnd:
 		if main {
 			t.endSubagents(e.At)
+			// Remember the open calls: each may still report its own end.
+			for _, tool := range slices.Clone(s.Tools) {
+				s.finishTool(tool.ID)
+			}
 			s.Tools, s.Waits, s.BackgroundTasks, s.TurnEnded = nil, nil, 0, true
 			s.State = StateEnded
 		}
@@ -500,13 +509,17 @@ func (s *Session) startIsObsolete(e hookproto.Event) bool {
 	return s.subagentOver(e)
 }
 
-// wasCutOff reports whether a finished call is one that the end of its turn or
-// sub-agent had already closed. An interrupted call still reports its own end,
-// which is not a sign of new work. A session that has ended is left out: any
-// new event reopens it.
+// wasCutOff reports whether a finished call is one that the end of its turn,
+// sub-agent or session had already closed. An interrupted call still reports its
+// own end, which is not a sign of new work. In an ended session that holds for
+// every call known to be closed. A timeout or End does not record the open
+// calls, so one of them finishing afterwards reopens the session.
 func (s *Session) wasCutOff(e hookproto.Event) bool {
-	if s.State == StateEnded || !slices.Contains(s.FinishedTools, e.ToolUseID) {
+	if !slices.Contains(s.FinishedTools, e.ToolUseID) {
 		return false
+	}
+	if s.State == StateEnded {
+		return true
 	}
 	if e.AgentID == "" {
 		return s.TurnEnded
@@ -729,6 +742,8 @@ func End(s *Session, now time.Time) []Change {
 		return nil
 	}
 	t := begin(s, now)
+	// The end is a guess: forget the open calls rather than record them as closed.
+	s.Tools = nil
 	t.endSubagents(time.Time{})
 	s.State, s.Tools, s.Waits, s.BackgroundTasks = StateEnded, nil, nil, 0
 
