@@ -1,0 +1,38 @@
+{
+  "id": 7,
+  "machine": {
+    "id": 2,
+    "name": "dev-vm"
+  },
+  "harness": "codex",
+  "harness_session_id": "270ef77e-4bec-4472-b01a-6d1e0cc02fa9",
+  "project": "example",
+  "cwd": "/home/dev/src/example",
+  "branch": "",
+  "model": "gpt-6.3-astra",
+  "state": "idle",
+  "unconfirmed": false,
+  "pinned": false,
+  "goal": null,
+  "counts": {
+    "total": 0,
+    "done": 0,
+    "in_progress": 0,
+    "blocked": 0,
+    "pending": 0,
+    "cancelled": 0
+  },
+  "current_item": null,
+  "item_texts": [],
+  "badges": [
+    "no_plan"
+  ],
+  "tool": null,
+  "background_tasks": 0,
+  "subagents": [],
+  "tool_calls": 23,
+  "started_at": "2026-12-29T11:00:00Z",
+  "last_change_at": "2026-12-29T11:59:00Z",
+  "last_activity_at": "2026-12-29T11:59:00Z",
+  "ended_at": null
+}

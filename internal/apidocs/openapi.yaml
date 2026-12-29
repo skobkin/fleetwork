@@ -1,0 +1,436 @@
+openapi: 3.1.0
+info:
+  title: Fleetwork
+  version: '1'
+  description: >-
+    The web interface uses /api, agents use /hooks and /mcp. Requests that change
+    something under /api and the WebSocket need an Origin equal to the public URL.
+  license: {name: MIT, identifier: MIT}
+paths:
+  /healthz:
+    get:
+      summary: Health check
+      security: []
+      responses:
+        '200':
+          description: The server runs
+          content:
+            text/plain:
+              schema: {type: string}
+  /hooks/v1/event:
+    post:
+      summary: Report one hook event
+      security: [{machineKey: []}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/Event'}
+      responses:
+        '200':
+          description: What to tell the agent
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Reply'}
+        '400': {$ref: '#/components/responses/Problem'}
+        '401': {$ref: '#/components/responses/Problem'}
+        '413': {$ref: '#/components/responses/Problem'}
+        '429': {$ref: '#/components/responses/Problem'}
+  /mcp:
+    post:
+      summary: MCP streamable HTTP, stateless
+      security: [{machineKey: []}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {type: object}
+      responses:
+        '200':
+          description: JSON-RPC reply
+          content:
+            application/json:
+              schema: {type: object}
+        '202': {description: Notification accepted}
+        '400': {$ref: '#/components/responses/Problem'}
+        '401': {$ref: '#/components/responses/Problem'}
+        '413': {$ref: '#/components/responses/Problem'}
+        '429': {$ref: '#/components/responses/Problem'}
+  /api/v1/login:
+    post:
+      summary: Sign in
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/LoginRequest'}
+      responses:
+        '204':
+          description: Signed in; sets the session cookie
+        '400': {$ref: '#/components/responses/Problem'}
+        '401': {$ref: '#/components/responses/Problem'}
+        '403': {$ref: '#/components/responses/Problem'}
+        '429': {$ref: '#/components/responses/Problem'}
+        '503': {$ref: '#/components/responses/Problem'}
+  /api/v1/logout:
+    post:
+      summary: Sign out
+      security: [{session: []}]
+      responses:
+        '204':
+          description: Signed out
+        '401': {$ref: '#/components/responses/Problem'}
+        '403': {$ref: '#/components/responses/Problem'}
+  /api/v1/me:
+    get:
+      summary: Server settings
+      security: [{session: []}]
+      responses:
+        '200':
+          description: Settings
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Me'}
+        '401': {$ref: '#/components/responses/Problem'}
+  /api/v1/sessions:
+    get:
+      summary: List sessions
+      security: [{session: []}]
+      parameters:
+        - {name: scope, in: query, schema: {type: string, enum: [active, history], default: active}}
+        - {name: before, in: query, description: next_before of the previous history page, schema: {type: integer, format: int64}}
+        - {name: limit, in: query, schema: {type: integer, minimum: 1, maximum: 200, default: 50}}
+      responses:
+        '200':
+          description: Sessions
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/SessionList'}
+        '400': {$ref: '#/components/responses/Problem'}
+        '401': {$ref: '#/components/responses/Problem'}
+  /api/v1/sessions/{id}:
+    get:
+      summary: One session
+      security: [{session: []}]
+      parameters:
+        - {name: id, in: path, required: true, schema: {type: integer, format: int64}}
+      responses:
+        '200':
+          description: The session
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Detail'}
+        '401': {$ref: '#/components/responses/Problem'}
+        '404': {$ref: '#/components/responses/Problem'}
+  /api/v1/machines:
+    get:
+      summary: List machines
+      security: [{session: []}]
+      responses:
+        '200':
+          description: Machines
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/MachineList'}
+        '401': {$ref: '#/components/responses/Problem'}
+    post:
+      summary: Add a machine
+      security: [{session: []}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/MachineRequest'}
+      responses:
+        '201':
+          description: The machine and its key, shown once (no-store)
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/MachineKey'}
+        '400': {$ref: '#/components/responses/Problem'}
+        '401': {$ref: '#/components/responses/Problem'}
+        '403': {$ref: '#/components/responses/Problem'}
+        '409': {$ref: '#/components/responses/Problem'}
+  /api/v1/machines/{id}/key:
+    post:
+      summary: Replace a machine's key
+      security: [{session: []}]
+      parameters:
+        - {name: id, in: path, required: true, schema: {type: integer, format: int64}}
+      responses:
+        '200':
+          description: The machine and its new key, shown once (no-store)
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/MachineKey'}
+        '401': {$ref: '#/components/responses/Problem'}
+        '403': {$ref: '#/components/responses/Problem'}
+        '404': {$ref: '#/components/responses/Problem'}
+    delete:
+      summary: Revoke a machine's key
+      security: [{session: []}]
+      parameters:
+        - {name: id, in: path, required: true, schema: {type: integer, format: int64}}
+      responses:
+        '204':
+          description: Revoked
+        '401': {$ref: '#/components/responses/Problem'}
+        '403': {$ref: '#/components/responses/Problem'}
+        '404': {$ref: '#/components/responses/Problem'}
+  /api/v1/ws:
+    get:
+      summary: Live updates (WebSocket)
+      security: [{session: []}]
+      responses:
+        '101':
+          description: Upgraded; the server sends WSMessage values as text frames
+        '401': {$ref: '#/components/responses/Problem'}
+        '403': {$ref: '#/components/responses/Problem'}
+  /api/:
+    get:
+      summary: This documentation
+      security: [{session: []}]
+      responses:
+        '200':
+          description: Swagger UI
+          content:
+            text/html:
+              schema: {type: string}
+        '401': {$ref: '#/components/responses/Problem'}
+  /api/v1/openapi.yaml:
+    get:
+      summary: This document
+      security: [{session: []}]
+      responses:
+        '200':
+          description: OpenAPI
+          content:
+            application/yaml:
+              schema: {type: string}
+        '401': {$ref: '#/components/responses/Problem'}
+components:
+  securitySchemes:
+    session:
+      type: apiKey
+      in: cookie
+      name: __Host-fleetwork
+      description: Set by login. Named fleetwork over plain http on a loopback address.
+    machineKey: {type: http, scheme: bearer}
+  responses:
+    Problem:
+      description: An error
+      content:
+        application/problem+json:
+          schema: {$ref: '#/components/schemas/Problem'}
+  schemas:
+    MachineRef:
+      type: object
+      additionalProperties: false
+      required: [id, name]
+      properties:
+        id: {type: integer, format: int64}
+        name: {type: string}
+    Counts:
+      type: object
+      additionalProperties: false
+      required: [total, done, in_progress, blocked, pending, cancelled]
+      properties:
+        total: {type: integer, format: int64}
+        done: {type: integer, format: int64}
+        in_progress: {type: integer, format: int64}
+        blocked: {type: integer, format: int64}
+        pending: {type: integer, format: int64}
+        cancelled: {type: integer, format: int64}
+    Tool:
+      type: object
+      additionalProperties: false
+      required: [name, started_at]
+      properties:
+        name: {type: string}
+        started_at: {type: string, format: date-time}
+    Subagent:
+      type: object
+      additionalProperties: false
+      required: [id, type, started_at, ended_at]
+      properties:
+        id: {type: string}
+        type: {type: string}
+        started_at: {type: string, format: date-time}
+        ended_at: {type: [string, 'null'], format: date-time}
+    Summary:
+      type: object
+      required: [id, machine, harness, harness_session_id, project, cwd, branch, model, state, unconfirmed, pinned, goal, counts, current_item, item_texts, badges, tool, background_tasks, subagents, tool_calls, started_at, last_change_at, last_activity_at, ended_at]
+      properties:
+        id: {type: integer, format: int64}
+        machine: {$ref: '#/components/schemas/MachineRef'}
+        harness: {type: string, enum: [claude, codex]}
+        harness_session_id: {type: string}
+        project: {type: string}
+        cwd: {type: string}
+        branch: {type: string}
+        model: {type: string}
+        state: {type: string, enum: [working, waiting, idle, quiet, ended]}
+        unconfirmed: {type: boolean}
+        pinned: {type: boolean}
+        goal: {type: [string, 'null']}
+        counts: {$ref: '#/components/schemas/Counts'}
+        current_item: {type: [string, 'null']}
+        item_texts: {type: array, items: {type: string}}
+        badges: {type: array, items: {type: string, enum: [no_plan, plan_complete, stale, bulk_ticked]}}
+        tool: {oneOf: [{$ref: '#/components/schemas/Tool'}, {type: 'null'}]}
+        background_tasks: {type: integer, format: int64}
+        subagents: {type: array, items: {$ref: '#/components/schemas/Subagent'}}
+        tool_calls: {type: integer, format: int64}
+        started_at: {type: string, format: date-time}
+        last_change_at: {type: string, format: date-time}
+        last_activity_at: {type: string, format: date-time}
+        ended_at: {type: [string, 'null'], format: date-time}
+    Item:
+      type: object
+      additionalProperties: false
+      required: [id, text, status, note, created_at, changed_at, started_at, finished_at]
+      properties:
+        id: {type: string}
+        text: {type: string}
+        status: {type: string, enum: [pending, in_progress, blocked, done, cancelled]}
+        note: {type: string}
+        created_at: {type: string, format: date-time}
+        changed_at: {type: string, format: date-time}
+        started_at: {type: [string, 'null'], format: date-time}
+        finished_at: {type: [string, 'null'], format: date-time}
+    Plan:
+      type: object
+      additionalProperties: false
+      required: [id, goal, reason, revision, status, created_at, archived_at, items]
+      properties:
+        id: {type: integer, format: int64}
+        goal: {type: string}
+        reason: {type: string}
+        revision: {type: integer, format: int64}
+        status: {type: string, enum: [current, archived]}
+        created_at: {type: string, format: date-time}
+        archived_at: {type: [string, 'null'], format: date-time}
+        items: {type: array, items: {$ref: '#/components/schemas/Item'}}
+    TimelineEvent:
+      type: object
+      additionalProperties: false
+      required: [id, at, kind, data]
+      properties:
+        id: {type: integer, format: int64}
+        at: {type: string, format: date-time}
+        kind: {type: string}
+        data: {type: object, additionalProperties: {type: string}}
+    Detail:
+      description: A session with all its plans and sub-agents, newest first.
+      allOf:
+        - {$ref: '#/components/schemas/Summary'}
+        - type: object
+          required: [plans, events]
+          properties:
+            plans: {type: array, items: {$ref: '#/components/schemas/Plan'}}
+            events: {type: array, items: {$ref: '#/components/schemas/TimelineEvent'}}
+    Machine:
+      type: object
+      additionalProperties: false
+      required: [id, name, key_prefix, created_at, last_used_at, revoked_at, client_version, client_outdated, open_sessions]
+      properties:
+        id: {type: integer, format: int64}
+        name: {type: string}
+        key_prefix: {type: [string, 'null']}
+        created_at: {type: string, format: date-time}
+        last_used_at: {type: [string, 'null'], format: date-time}
+        revoked_at: {type: [string, 'null'], format: date-time}
+        client_version: {type: [string, 'null']}
+        client_outdated: {type: boolean}
+        open_sessions: {type: integer, format: int64}
+    Me:
+      type: object
+      additionalProperties: false
+      required: [version, public_url, retention_days]
+      properties:
+        version: {type: string}
+        public_url: {type: string}
+        retention_days: {type: integer, format: int64}
+    SessionList:
+      type: object
+      additionalProperties: false
+      required: [sessions, next_before]
+      properties:
+        sessions: {type: array, items: {$ref: '#/components/schemas/Summary'}}
+        next_before: {type: [integer, 'null'], format: int64}
+    MachineList:
+      type: object
+      additionalProperties: false
+      required: [machines]
+      properties:
+        machines: {type: array, items: {$ref: '#/components/schemas/Machine'}}
+    MachineKey:
+      type: object
+      additionalProperties: false
+      required: [machine, key]
+      properties:
+        machine: {$ref: '#/components/schemas/Machine'}
+        key: {type: string}
+    LoginRequest:
+      type: object
+      additionalProperties: false
+      required: [password]
+      properties:
+        password: {type: string}
+    MachineRequest:
+      type: object
+      additionalProperties: false
+      required: [name]
+      properties:
+        name: {type: string, minLength: 1, maxLength: 100}
+    Problem:
+      type: object
+      additionalProperties: false
+      required: [type, title, status, detail]
+      properties:
+        type: {type: string}
+        title: {type: string}
+        status: {type: integer, format: int64}
+        detail: {type: string}
+    Event:
+      type: object
+      additionalProperties: false
+      required: [v, client_version, harness, event, at, session_id, cwd, project]
+      properties:
+        v: {type: integer, enum: [1]}
+        client_version: {type: string}
+        harness: {type: string, enum: [claude, codex]}
+        event: {type: string}
+        at: {type: string, format: date-time}
+        session_id: {type: string}
+        agent_id: {type: string}
+        agent_type: {type: string}
+        cwd: {type: string}
+        project: {type: string}
+        branch: {type: string}
+        model: {type: string}
+        permission_mode: {type: string}
+        source: {type: string}
+        tool: {type: string}
+        tool_use_id: {type: string}
+        notification: {type: string}
+        stop_hook_active: {type: boolean}
+        background_tasks: {type: integer, format: int64}
+    Reply:
+      type: object
+      additionalProperties: false
+      required: []
+      properties:
+        context: {type: string}
+        block: {type: string}
+    WSMessage:
+      type: object
+      additionalProperties: false
+      required: [type]
+      properties:
+        type: {type: string, enum: [snapshot, session, session_removed, machines_changed]}
+        server_time: {type: string, format: date-time}
+        sessions: {type: array, items: {$ref: '#/components/schemas/Summary'}}
+        session: {$ref: '#/components/schemas/Summary'}
+        id: {type: integer, format: int64}

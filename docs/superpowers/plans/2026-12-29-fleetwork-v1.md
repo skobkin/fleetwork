@@ -199,9 +199,9 @@ machinekey.Split(key string) (prefix string, hash [32]byte, ok bool)
 - `httpapi.MachineFrom(ctx) (id int64, ok bool)`, `httpapi.WithMachine(ctx, id)`, `httpapi.WriteProblem(w, status, detail)`
 - `clientip.Resolve(r *http.Request, trusted []netip.Prefix) netip.Addr`
 
-- [ ] Golden fixtures: every WebSocket message, a `Summary` for each state, one `Detail`, `Event` and `Reply` examples. A Go test marshals the types and compares; the frontend and client test against the same files.
-- [ ] Tests: security headers (`default-src 'self'`, `frame-ancestors 'none'`, `nosniff`, `Referrer-Policy: same-origin`); 256 KiB limit; every route in the OpenAPI file exists in the router and the reverse; `clientip` ignores forwarding headers from untrusted peers and reads the chain from the right.
-- [ ] Implement, run the Go checks, commit `feat: add router and API contract`.
+- [x] Golden fixtures: every WebSocket message, a `Summary` for each state, one `Detail`, `Event` and `Reply` examples. A Go test marshals the types and compares; the frontend and client test against the same files.
+- [x] Tests: security headers (`default-src 'self'`, `frame-ancestors 'none'`, `nosniff`, `Referrer-Policy: same-origin`); 256 KiB limit; every route in the OpenAPI file exists in the router and the reverse; `clientip` ignores forwarding headers from untrusted peers and reads the chain from the right.
+- [x] Implement, run the Go checks, commit `feat: add router and API contract`.
 
 ---
 

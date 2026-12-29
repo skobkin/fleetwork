@@ -1,0 +1,40 @@
+{
+  "id": 7,
+  "machine": {
+    "id": 2,
+    "name": "dev-vm"
+  },
+  "harness": "claude",
+  "harness_session_id": "270ef77e-4bec-4472-b01a-6d1e0cc02fa9",
+  "project": "example",
+  "cwd": "/home/dev/src/example",
+  "branch": "main",
+  "model": "claude-sonnet-5-6",
+  "state": "quiet",
+  "unconfirmed": false,
+  "pinned": false,
+  "goal": "Add login",
+  "counts": {
+    "total": 3,
+    "done": 1,
+    "in_progress": 1,
+    "blocked": 0,
+    "pending": 1,
+    "cancelled": 0
+  },
+  "current_item": "Step 2",
+  "item_texts": [
+    "Step 1",
+    "Step 2",
+    "Step 3"
+  ],
+  "badges": [],
+  "tool": null,
+  "background_tasks": 0,
+  "subagents": [],
+  "tool_calls": 23,
+  "started_at": "2026-12-29T11:00:00Z",
+  "last_change_at": "2026-12-29T11:55:00Z",
+  "last_activity_at": "2026-12-29T11:40:00Z",
+  "ended_at": null
+}

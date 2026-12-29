@@ -18,6 +18,7 @@ import (
 
 	"golang.org/x/term"
 
+	httpapi "fleetwork/internal/api/http"
 	"fleetwork/internal/auth/ui"
 	"fleetwork/internal/buildinfo"
 	"fleetwork/internal/config"
@@ -118,14 +119,10 @@ func serve(ctx context.Context, environ []string, stderr io.Writer) error {
 	return serveOn(ctx, l, newHandler())
 }
 
+// newHandler routes requests. The application's handlers are not wired up yet,
+// so their routes answer 501.
 func newHandler() http.Handler {
-	mux := http.NewServeMux()
-	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) {
-		_, _ = io.WriteString(w, "ok")
-	})
-	mux.Handle("GET /", frontend.Handler())
-
-	return mux
+	return httpapi.NewRouter(httpapi.Deps{Frontend: frontend.Handler()})
 }
 
 // serveOn serves until ctx is cancelled and then shuts down gracefully.

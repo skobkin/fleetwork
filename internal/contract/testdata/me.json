@@ -1,0 +1,5 @@
+{
+  "version": "v1.0.0",
+  "public_url": "https://fw.example.com",
+  "retention_days": 30
+}

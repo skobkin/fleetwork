@@ -1,0 +1,21 @@
+{
+  "v": 1,
+  "client_version": "v1.0.0",
+  "harness": "claude",
+  "event": "PreToolUse",
+  "at": "2026-12-29T12:00:00Z",
+  "session_id": "270ef77e-4bec-4472-b01a-6d1e0cc02fa9",
+  "agent_id": "a77a1e47a52455ce5",
+  "agent_type": "general-purpose",
+  "cwd": "/home/dev/src/example",
+  "project": "example",
+  "branch": "main",
+  "model": "claude-sonnet-5-6",
+  "permission_mode": "default",
+  "source": "startup",
+  "tool": "Bash",
+  "tool_use_id": "toolu_01S1FwuXzQNpRdv6NVoqoer2",
+  "notification": "permission_prompt",
+  "stop_hook_active": true,
+  "background_tasks": 1
+}
