@@ -9,29 +9,27 @@ const base = (url: string): string => url.replace(/\/+$/, '')
 // zsh takes the brackets of an IPv6 address for a file name pattern.
 const argument = (url: string): string => (url.includes('[') ? `'${url}'` : url)
 
-export function releaseURL(version: string): string {
-  return version === 'dev' ? `${repository}/releases` : `${repository}/releases/tag/${encodeURIComponent(version)}`
-}
+/** The list of all releases: the client need not be the server's own version. */
+export const releasesURL = `${repository}/releases`
 
 export type System = 'linux' | 'macos'
 
-const checksum: Record<System, string> = {
+/** To run in the folder with the download, before installing. */
+export const checksumCommand: Record<System, string> = {
   linux: 'sha256sum --check --ignore-missing checksums.txt',
   macos: 'shasum -a 256 --check --ignore-missing checksums.txt'
 }
 
-// One chain, so that a failed check installs nothing. No comments: an
-// interactive zsh would run them. The key reaches the client through printf,
-// which is built into the shell: in an argument, other users of the machine
-// could read it from the process list.
-export function clientCommands(url: string, key: string, system: System): string {
-  return [
-    checksum[system],
-    'mkdir -p ~/.local/bin',
-    'tar -xzf fleetwork-client_*.tar.gz -C ~/.local/bin fleetwork-client',
-    `printf '%s\\n' ${key} | ~/.local/bin/fleetwork-client configure --url ${argument(base(url))} --key -`
-  ].join(' &&\n')
-}
+// No comments in any of these: an interactive zsh would run them.
+export const installCommands = [
+  'mkdir -p ~/.local/bin',
+  'tar -xzf fleetwork-client_*.tar.gz -C ~/.local/bin fleetwork-client'
+].join(' &&\n')
+
+// The key reaches the client through printf, which is built into the shell: in
+// an argument, other users of the machine could read it from the process list.
+export const configureCommand = (url: string, key: string): string =>
+  `printf '%s\\n' ${key} | ~/.local/bin/fleetwork-client configure --url ${argument(base(url))} --key -`
 
 export function claudeMcp(url: string, key: string): string {
   return `claude mcp add --scope user --transport http fleetwork ${argument(`${base(url)}/mcp`)} \\\n    --header "Authorization: Bearer ${key}"`

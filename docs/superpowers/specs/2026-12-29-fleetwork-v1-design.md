@@ -153,7 +153,7 @@ One plugin (`plugin/`) for both harnesses with the hooks and a short skill. Hook
 ### Key page and setup commands
 After you create a key, the page shows it once with copyable blocks, filled in from `FW_PUBLIC_URL`:
 
-1. **Client:** link to the release matching the server version, checksum check, then `fleetwork-client configure`.
+1. **Client:** link to the releases page, naming the server's version as the oldest to take; an optional checksum check; one block that installs, the same on Linux and macOS, and one that runs `fleetwork-client configure`.
 2. **Claude Code:**
    ```
    claude mcp add --scope user --transport http fleetwork https://fw.domain.tld/mcp \

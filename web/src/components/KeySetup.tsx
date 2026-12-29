@@ -3,15 +3,17 @@ import { useEffect, useRef } from 'preact/hooks'
 
 import type { MachineKey, Me } from '../api/types'
 import {
+  checksumCommand,
   claudeMcp,
   claudePlugin,
   claudeReplace,
-  clientCommands,
   codexPlugin,
   codexProtect,
   codexRemove,
   codexToml,
-  releaseURL
+  configureCommand,
+  installCommands,
+  releasesURL
 } from '../lib/setup'
 import { CopyBlock } from './CopyBlock'
 
@@ -48,14 +50,27 @@ export function KeySetup({ created, me, onDone }: { created: CreatedKey; me: Me;
 
       <h3>Install the client on the machine</h3>
       <p>
-        <a href={releaseURL(me.version)} target="_blank" rel="noreferrer">
-          Download the client and checksums.txt
-        </a>{' '}
-        for its system into an empty folder, then run the commands for that system there. If the checksum does not
-        match, nothing is installed.
+        Download the client from the{' '}
+        <a href={releasesURL} target="_blank" rel="noreferrer">
+          releases page
+        </a>
+        {me.version === 'dev' ? ',' : `: version ${me.version} or newer. Take`}
+        {me.version === 'dev' ? ' taking' : ''} the archive for its system,{' '}
+        <code>{'fleetwork-client_<version>_<os>_<arch>.tar.gz'}</code>, into an empty folder. <code>{'<os>'}</code> is{' '}
+        <code>linux</code> or <code>darwin</code> (macOS) and <code>{'<arch>'}</code> is <code>amd64</code> or{' '}
+        <code>arm64</code>. Then run the commands below in that folder.
       </p>
-      <CopyBlock label="Client on Linux" text={clientCommands(me.public_url, key, 'linux')} />
-      <CopyBlock label="Client on macOS" text={clientCommands(me.public_url, key, 'macos')} />
+      <details>
+        <summary>Check the download first (optional)</summary>
+        <p>
+          Download <code>checksums.txt</code> into the same folder. Nothing stops the installation if this check fails,
+          so run it first and stop if it reports a mismatch.
+        </p>
+        <CopyBlock label="Check on Linux" text={checksumCommand.linux} />
+        <CopyBlock label="Check on macOS" text={checksumCommand.macos} />
+      </details>
+      <CopyBlock label="Install the client" text={installCommands} />
+      <CopyBlock label="Give the client its key" text={configureCommand(me.public_url, key)} />
 
       <h3>Set up Claude Code</h3>
       {replaced ? (

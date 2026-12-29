@@ -176,26 +176,47 @@ Claude Code and Codex use the same client, so install it once.
 
 ### The client
 
-Download the archive for your system and `checksums.txt` from the
-[releases](https://git.skobk.in/skobkin/fleetwork/releases) into an empty folder.
-Take the release that matches your server's version. The archive is
+Download the client from the
+[releases page](https://git.skobk.in/skobkin/fleetwork/releases): your server's
+version or newer. Take the archive for your system into an empty folder. It is
 `fleetwork-client_<version>_<os>_<arch>.tar.gz`, where `<os>` is `linux` or
 `darwin` (macOS) and `<arch>` is `amd64` or `arm64`.
 
 The git host has a bot check that may refuse `curl` downloads of release files.
 If that happens, download them in a browser.
 
-On Linux, run in that folder:
+<details>
+<summary>Check the download first (optional)</summary>
+
+Download `checksums.txt` into the same folder and run there, on Linux:
 
 ```sh
-sha256sum --check --ignore-missing checksums.txt &&
-mkdir -p ~/.local/bin &&
-tar -xzf fleetwork-client_*.tar.gz -C ~/.local/bin fleetwork-client &&
-printf '%s\n' YOUR_KEY | ~/.local/bin/fleetwork-client configure --url https://fleetwork.example.com --key -
+sha256sum --check --ignore-missing checksums.txt
 ```
 
-On macOS, replace the first line with
-`shasum -a 256 --check --ignore-missing checksums.txt &&`.
+On macOS:
+
+```sh
+shasum -a 256 --check --ignore-missing checksums.txt
+```
+
+Nothing stops the installation if this check fails, so run it first and stop if
+it reports a mismatch.
+
+</details>
+
+Install it, with the same commands on Linux and macOS, in that folder:
+
+```sh
+mkdir -p ~/.local/bin &&
+tar -xzf fleetwork-client_*.tar.gz -C ~/.local/bin fleetwork-client
+```
+
+Then give it your server's address and the key:
+
+```sh
+printf '%s\n' YOUR_KEY | ~/.local/bin/fleetwork-client configure --url https://fleetwork.example.com --key -
+```
 
 The hooks find the client in an absolute `PATH` entry or at
 `~/.local/bin/fleetwork-client`. `--key -` makes the client read the key from
@@ -230,7 +251,7 @@ claude plugin marketplace add https://git.skobk.in/skobkin/fleetwork.git
 claude plugin install fleetwork@fleetwork
 ```
 
-**From a release:** download `fleetwork-plugin_<version>.zip` (and check it
+**From a release:** download `fleetwork-plugin_<version>.zip` (you can check it
 against `checksums.txt` as above), then unpack it into a folder that stays where
 it is, because Claude Code reads the plugin from it:
 
@@ -303,11 +324,10 @@ Update the server first, then each machine. The Machines page flags clients olde
 than the server. Read [UPGRADE.md](UPGRADE.md) first: it lists what a new version
 asks of you.
 
-**Client:** download the new archive and `checksums.txt` into an empty folder and
-run there (with `shasum -a 256` on macOS, as above):
+**Client:** download the new archive into an empty folder, check it if you like
+([as above](#the-client)), and run there:
 
 ```sh
-sha256sum --check --ignore-missing checksums.txt &&
 tar -xzf fleetwork-client_*.tar.gz -C ~/.local/bin fleetwork-client
 ```
 

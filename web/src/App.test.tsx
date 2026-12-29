@@ -777,8 +777,8 @@ describe('machines', () => {
     expect(document.body.textContent).toContain(`printf '%s\\n' ${machineKey.key} | ~/.local/bin/fleetwork-client`)
     expect(document.body.textContent).toContain('/hooks')
     expect(document.body.textContent).toContain('shell history')
-    expect(screen.getByRole('link', { name: /Download the client/ }).getAttribute('href')).toBe(
-      'https://git.skobk.in/skobkin/fleetwork/releases/tag/v1.0.0'
+    expect(screen.getByRole('link', { name: 'releases page' }).getAttribute('href')).toBe(
+      'https://git.skobk.in/skobkin/fleetwork/releases'
     )
 
     fireEvent.click(screen.getByRole('link', { name: 'Overview' }))
@@ -936,6 +936,37 @@ describe('machines', () => {
     await screen.findByText(machineKey.key)
     await remove('dev-vm')
     await waitFor(() => expect(document.body.textContent).not.toContain(machineKey.key))
+  })
+
+  it('asks for the client of the server version or newer, and offers an optional check', async () => {
+    replies['POST /api/v1/machines/2/key'] = () => [200, machineKey]
+    const row = await openRow('dev-vm')
+    fireEvent.click(within(row).getByRole('button', { name: 'Replace key' }))
+    fireEvent.click(within(row).getByRole('button', { name: 'Yes, replace' }))
+    await screen.findByText(machineKey.key)
+    const setup = screen.getByRole('region', { name: 'Key for dev-vm' })
+    expect(setup.textContent).toContain('Download the client from the releases page: version v1.0.0 or newer')
+    expect(setup.textContent).toContain('fleetwork-client_<version>_<os>_<arch>.tar.gz')
+    expect(setup.textContent).toContain('into an empty folder')
+    const check = screen.getByText('Check the download first (optional)').closest('details')!
+    expect(check.open).toBe(false)
+    expect(check.textContent).toContain('sha256sum --check')
+    expect(check.textContent).toContain('shasum -a 256 --check')
+    expect(check.textContent).toContain('mismatch')
+    const install = screen.getByRole('button', { name: 'Copy: Install the client' }).closest('.copy')!
+    expect(install.textContent).not.toContain(machineKey.key)
+    expect(check.compareDocumentPosition(install) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Copy: Give the client its key' })).toBeTruthy()
+  })
+
+  it('names no version for a development server', async () => {
+    replies['GET /api/v1/me'] = () => [200, { ...me, version: 'dev' }]
+    await open('/machines')
+    fireEvent.input(await screen.findByLabelText('Machine name'), { target: { value: 'dev-vm' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Add machine' }))
+    const setup = await screen.findByRole('region', { name: 'Key for dev-vm' })
+    expect(setup.textContent).toContain('Download the client from the releases page,')
+    expect(setup.textContent).not.toContain('or newer')
   })
 
   it('asks before it revokes a key', async () => {

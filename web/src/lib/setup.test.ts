@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { claudeMcp, claudePlugin, claudeReplace, clientCommands, codexPlugin, codexProtect, codexRemove, codexToml, releaseURL } from './setup'
+import { claudeMcp, claudePlugin, claudeReplace, checksumCommand, codexPlugin, codexProtect, codexRemove, codexToml, configureCommand, installCommands, releasesURL } from './setup'
 
 const url = 'https://fw.domain.tld'
 
@@ -13,7 +13,7 @@ describe('setup blocks', () => {
   })
 
   it('quotes an IPv6 address, which zsh would take for a pattern', () => {
-    expect(clientCommands('http://[::1]:8080', 'fw_k', 'macos')).toContain(" --url 'http://[::1]:8080' --key -")
+    expect(configureCommand('http://[::1]:8080', 'fw_k')).toContain(" --url 'http://[::1]:8080' --key -")
     expect(claudeMcp('http://[::1]:8080', 'fw_k')).toContain(" fleetwork 'http://[::1]:8080/mcp' ")
   })
 
@@ -38,21 +38,18 @@ describe('setup blocks', () => {
   })
 
   it('keeps the key out of the arguments of a program', () => {
-    const commands = clientCommands(url, 'fw_secret', 'linux')
-    const withKey = commands.split('\n').filter(line => line.includes('fw_secret'))
-
     // printf is built into the shell, so the key is in no process list.
-    expect(withKey).toEqual([expect.stringMatching(/^printf '%s\\n' fw_secret \| /)])
-    expect(commands).toContain('--key -')
+    expect(configureCommand(url, 'fw_secret')).toBe(
+      "printf '%s\\n' fw_secret | ~/.local/bin/fleetwork-client configure --url https://fw.domain.tld --key -"
+    )
   })
 
   it('makes the Codex configuration private', () => {
     expect(codexProtect).toBe('chmod 600 ~/.codex/config.toml')
   })
 
-  it('links the release that matches the server', () => {
-    expect(releaseURL('v1.2.0')).toBe('https://git.skobk.in/skobkin/fleetwork/releases/tag/v1.2.0')
-    expect(releaseURL('dev')).toBe('https://git.skobk.in/skobkin/fleetwork/releases')
+  it('links the releases page, never one release', () => {
+    expect(releasesURL).toBe('https://git.skobk.in/skobkin/fleetwork/releases')
   })
 
   it('removes the server first when a key is replaced', () => {
@@ -60,13 +57,14 @@ describe('setup blocks', () => {
     expect(codexRemove).toBe('codex mcp remove fleetwork')
   })
 
-  it('installs nothing when the checksum does not match', () => {
-    const tail = [
-      'mkdir -p ~/.local/bin &&',
-      'tar -xzf fleetwork-client_*.tar.gz -C ~/.local/bin fleetwork-client &&',
-      "printf '%s\\n' fw_k | ~/.local/bin/fleetwork-client configure --url https://fw.domain.tld --key -"
-    ]
-    expect(clientCommands(url, 'fw_k', 'linux')).toBe(['sha256sum --check --ignore-missing checksums.txt &&', ...tail].join('\n'))
-    expect(clientCommands(url, 'fw_k', 'macos')).toBe(['shasum -a 256 --check --ignore-missing checksums.txt &&', ...tail].join('\n'))
+  it('installs with one chain that needs no key', () => {
+    expect(installCommands).toBe(
+      'mkdir -p ~/.local/bin &&\ntar -xzf fleetwork-client_*.tar.gz -C ~/.local/bin fleetwork-client'
+    )
+  })
+
+  it('has a checksum command for each system', () => {
+    expect(checksumCommand.linux).toBe('sha256sum --check --ignore-missing checksums.txt')
+    expect(checksumCommand.macos).toBe('shasum -a 256 --check --ignore-missing checksums.txt')
   })
 })
