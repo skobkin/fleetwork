@@ -94,3 +94,52 @@ func TestStaleSubagentStopSettles(t *testing.T) {
 	r.apply(hookproto.EventSubagentStop, agent("a1"), sentAt(stopSent))
 	r.want(StateWorking)
 }
+
+// Tool reports are sent in the background, so one sent after the SessionEnd may
+// arrive first. The end still counts.
+func TestLateSessionEnd(t *testing.T) {
+	r := in(t, StateWorking)
+	r.apply(hookproto.EventSubagentStart, agent("a1"))
+	r.apply(hookproto.EventPreToolUse, tool("Bash"), use("t1"))
+	r.apply(hookproto.EventPermissionRequest, tool("Bash"))
+	r.apply(hookproto.EventPostToolUse, tool("Read"), use("t2"))
+	end := r.client().Add(-10 * time.Millisecond)
+	r.apply(hookproto.EventSessionEnd, sentAt(end))
+	r.want(StateEnded)
+	r.wantTools()
+	if len(r.s.Waits) != 0 || r.s.running() || r.s.EndedAt == nil {
+		t.Errorf("left after the end: waits %+v, sub-agents %+v", r.s.Waits, r.s.Subagents)
+	}
+	r.apply(hookproto.EventPostToolUse, tool("Bash"), use("t1"), sentAt(end.Add(5*time.Millisecond)))
+	r.want(StateEnded)
+}
+
+// A late SessionEnd loses only to a newer prompt or session start: those show
+// that the session is in use again.
+func TestLateSessionEndAfterNewerEvents(t *testing.T) {
+	rows := []struct {
+		name  string
+		event string
+		opts  []opt
+		want  State
+	}{
+		{"prompt", hookproto.EventUserPromptSubmit, nil, StateWorking},
+		{"resume", hookproto.EventSessionStart, []opt{source("resume")}, StateIdle},
+		// Compaction happens inside a running session.
+		{"compact", hookproto.EventSessionStart, []opt{source("compact")}, StateEnded},
+		{"stop", hookproto.EventStop, nil, StateEnded},
+	}
+	for _, row := range rows {
+		state := StateWorking
+		if row.name == "resume" {
+			state = StateIdle
+		}
+		r := in(t, state)
+		before := sentAt(r.client().Add(500 * time.Millisecond))
+		r.apply(row.event, row.opts...)
+		r.apply(hookproto.EventSessionEnd, before)
+		if r.s.State != row.want {
+			t.Errorf("%s: %s, want %s", row.name, r.s.State, row.want)
+		}
+	}
+}

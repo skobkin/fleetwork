@@ -2,6 +2,7 @@ package sqlite
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"os"
@@ -143,6 +144,9 @@ func TestSessionRoundTrip(t *testing.T) {
 	id, want := rich(t, s, m.ID)
 
 	got := load(t, s, m.ID, "s1")
+	if got.BeganClientAt.IsZero() {
+		t.Error("the time of the last prompt was not saved")
+	}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("round trip:\n got %+v\nwant %+v", got, want)
 		t.Errorf("plan: %+v\nwant: %+v", got.Plan, want.Plan)
@@ -428,6 +432,47 @@ func TestReopenKeepsData(t *testing.T) {
 	info, err := os.Stat(path)
 	if err != nil || info.Mode().Perm() != 0o600 {
 		t.Errorf("mode: %v %v", info.Mode(), err)
+	}
+}
+
+// A database of 0.1.0 has only the first migration.
+func TestUpgradeKeepsSessions(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "f.db")
+	db, err := sql.Open("sqlite", dsn(path, true))
+	if err != nil {
+		t.Fatal(err)
+	}
+	script, err := migrations.ReadFile("migrations/0001_init.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, q := range []string{
+		string(script),
+		"PRAGMA user_version = 1",
+		"INSERT INTO machines (name, created_at) VALUES ('dev', 1)",
+		`INSERT INTO sessions (machine_id, harness, harness_session_id, cwd, project, branch, model, state,
+			state_since, started_at, last_client_at, main_client_at, last_event_at, last_change_at, ended_at, tools,
+			finished_tools, turn_end_client_at, turn_ended, waits, tool_calls, calls_since_plan, background_tasks,
+			reminded, blocked_this_turn)
+			VALUES (1, 'claude', 's1', '/src/x', 'x', 'main', 'm1', 'working', 1, 1, 1, 1, 1, 1, 0, '[]', '[]', 0, 0,
+			'[]', 3, 0, 0, 0, 0)`,
+	} {
+		if _, err := db.ExecContext(ctx, q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	s := openStore(t, path)
+	got := load(t, s, 1, "s1")
+	if got.State != domain.StateWorking || got.ToolCalls != 3 || !got.BeganClientAt.IsZero() {
+		t.Errorf("after the upgrade: %+v", got)
+	}
+	var version int
+	if err := s.read.QueryRowContext(ctx, "PRAGMA user_version").Scan(&version); err != nil || version != 2 {
+		t.Errorf("schema version %d, %v", version, err)
 	}
 }
 

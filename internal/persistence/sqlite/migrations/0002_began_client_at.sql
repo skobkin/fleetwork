@@ -1,0 +1,1 @@
+ALTER TABLE sessions ADD COLUMN began_client_at INTEGER NOT NULL DEFAULT 0;

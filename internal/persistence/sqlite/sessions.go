@@ -39,7 +39,7 @@ const sessionColumns = `s.id, s.machine_id, s.harness, s.harness_session_id, s.c
 	s.state, s.state_since, s.started_at, s.last_client_at, s.last_event_at, s.last_change_at, s.ended_at,
 	s.tools, s.finished_tools, s.turn_end_client_at, s.turn_ended, s.waits,
 	s.tool_calls, s.calls_since_plan, s.background_tasks, s.reminded, s.blocked_this_turn,
-	s.main_client_at, s.end_seq, m.name`
+	s.main_client_at, s.began_client_at, s.end_seq, m.name`
 
 const fromSessions = ` FROM sessions s JOIN machines m ON m.id = s.machine_id `
 
@@ -135,18 +135,19 @@ func loadSessions(ctx context.Context, tx *sql.Tx, clause string, args ...any) (
 	var out []SessionRecord
 	err := query(ctx, tx, func(rows *sql.Rows) error {
 		var r SessionRecord
-		var stateSince, started, lastClient, mainClient, lastEvent, lastChange, ended, turnEnd int64
+		var stateSince, started, lastClient, mainClient, lastEvent, lastChange, ended, turnEnd, began int64
 		var tools, finished, waits string
 		if err := rows.Scan(&r.ID, &r.MachineID, &r.Harness, &r.HarnessSessionID, &r.CWD, &r.Project, &r.Branch, &r.Model,
 			&r.State, &stateSince, &started, &lastClient, &lastEvent, &lastChange, &ended,
 			&tools, &finished, &turnEnd, &r.TurnEnded, &waits,
 			&r.ToolCalls, &r.CallsSincePlan, &r.BackgroundTasks, &r.Reminded, &r.BlockedThisTurn,
-			&mainClient, &r.HistorySeq, &r.MachineName); err != nil {
+			&mainClient, &began, &r.HistorySeq, &r.MachineName); err != nil {
 			return err
 		}
 		r.StateSince, r.StartedAt, r.LastClientAt = timeOf(stateSince), timeOf(started), timeOf(lastClient)
 		r.LastEventAt, r.LastChangeAt, r.EndedAt = timeOf(lastEvent), timeOf(lastChange), optionalTime(ended)
 		r.TurnEndClientAt, r.MainClientAt = timeOf(turnEnd), timeOf(mainClient)
+		r.BeganClientAt = timeOf(began)
 		if err := json.Unmarshal([]byte(tools), &r.Tools); err != nil {
 			return err
 		}
@@ -303,6 +304,7 @@ func save(ctx context.Context, tx *sql.Tx, s *domain.Session, changes []domain.C
 		nanos(s.LastEventAt), nanos(s.LastChangeAt), nanosOf(s.EndedAt), string(tools), string(finished),
 		nanos(s.TurnEndClientAt), s.TurnEnded, string(waits), s.ToolCalls, s.CallsSincePlan, s.BackgroundTasks,
 		s.Reminded, s.BlockedThisTurn, nanos(s.MainClientAt),
+		nanos(s.BeganClientAt),
 	}
 	// end_seq numbers sessions in the order they end and keys the history.
 	var previous domain.State
@@ -314,8 +316,8 @@ func save(ctx context.Context, tx *sql.Tx, s *domain.Session, changes []domain.C
 		res, err := tx.ExecContext(ctx, `INSERT INTO sessions (machine_id, harness, harness_session_id,
 			cwd, project, branch, model, state, state_since, started_at, last_client_at, last_event_at, last_change_at,
 			ended_at, tools, finished_tools, turn_end_client_at, turn_ended, waits, tool_calls, calls_since_plan,
-			background_tasks, reminded, blocked_this_turn, main_client_at)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			background_tasks, reminded, blocked_this_turn, main_client_at, began_client_at)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 			append([]any{s.MachineID, s.Harness, s.HarnessSessionID}, values...)...)
 		if err != nil {
 			return err
@@ -327,8 +329,8 @@ func save(ctx context.Context, tx *sql.Tx, s *domain.Session, changes []domain.C
 	if _, err := tx.ExecContext(ctx, `UPDATE sessions SET cwd = ?, project = ?, branch = ?, model = ?, state = ?,
 		state_since = ?, started_at = ?, last_client_at = ?, last_event_at = ?, last_change_at = ?, ended_at = ?,
 		tools = ?, finished_tools = ?, turn_end_client_at = ?, turn_ended = ?, waits = ?, tool_calls = ?,
-		calls_since_plan = ?, background_tasks = ?, reminded = ?, blocked_this_turn = ?, main_client_at = ?
-		WHERE id = ?`,
+		calls_since_plan = ?, background_tasks = ?, reminded = ?, blocked_this_turn = ?, main_client_at = ?,
+		began_client_at = ? WHERE id = ?`,
 		append(values, s.ID)...); err != nil {
 		return err
 	}

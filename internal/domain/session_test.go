@@ -472,8 +472,9 @@ func TestOlderEvents(t *testing.T) {
 	if r.s.ToolCalls != 1 || !r.s.LastEventAt.Equal(r.now) || !r.s.LastClientAt.Equal(last) || reply.Block != "" {
 		t.Errorf("activity not counted: %d %v", r.s.ToolCalls, r.s.LastEventAt)
 	}
+	// A session's end counts even if it is older than the end of a turn.
 	r.apply(hookproto.EventSessionEnd, old)
-	r.want(StateIdle)
+	r.want(StateEnded)
 	// A late event does not reopen an ended session.
 	r.apply(hookproto.EventSessionEnd)
 	old = sentAt(r.s.LastClientAt.Add(-time.Second))
@@ -507,6 +508,15 @@ func TestClientClock(t *testing.T) {
 	r.skew -= 4 * time.Minute
 	r.apply(hookproto.EventStop)
 	r.want(StateWorking)
+}
+
+// A prompt timed by the old clock must not hold off a session end of the new one.
+func TestClockSetBackForgetsThePrompt(t *testing.T) {
+	r := in(t, StateWorking)
+	r.skew = -9 * time.Hour
+	r.apply(hookproto.EventPostToolUse, tool("Bash"), use("t1"))
+	r.apply(hookproto.EventSessionEnd, sentAt(r.client().Add(-10*time.Millisecond)))
+	r.want(StateEnded)
 }
 
 // A sub-agent may be the first to report after the client's clock was set back.

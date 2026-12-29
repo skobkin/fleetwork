@@ -116,7 +116,10 @@ type Session struct {
 	// Tool starts older than it arrived too late to matter.
 	TurnEndClientAt time.Time
 	TurnEnded       bool
-	Waits           []Wait // open questions; the session waits while there are any
+	// BeganClientAt is the client time of the last prompt or session start. A
+	// session end older than it arrived too late to matter.
+	BeganClientAt time.Time
+	Waits         []Wait // open questions; the session waits while there are any
 
 	ToolCalls       int // finished main-agent calls
 	CallsSincePlan  int
@@ -142,6 +145,12 @@ func ApplyEvent(s *Session, e hookproto.Event, now time.Time) (hookproto.Reply, 
 	}
 	stale := order(s, e)
 	s.LastEventAt = now
+	// Compaction starts a session again inside a running one: only activity.
+	began := e.Event == hookproto.EventUserPromptSubmit ||
+		e.Event == hookproto.EventSessionStart && e.Source != "compact"
+	if e.AgentID == "" && began && e.At.After(s.BeganClientAt) {
+		s.BeganClientAt = e.At
+	}
 
 	var reply hookproto.Reply
 	main := e.AgentID == ""
@@ -174,9 +183,12 @@ func ApplyEvent(s *Session, e hookproto.Event, now time.Time) (hookproto.Reply, 
 		}
 	}
 
+	// Tool reports sent after a session's end may arrive before it, so the end
+	// counts unless the session has been in use again since.
+	ends := main && e.Event == hookproto.EventSessionEnd && !e.At.Before(s.BeganClientAt)
 	switch {
 	case ignored:
-	case stale:
+	case stale && !ends:
 		t.applyStale(e)
 	default:
 		reply.Block = t.apply(e)
@@ -220,7 +232,7 @@ func order(s *Session, e hookproto.Event) (stale bool) {
 	}
 	if s.LastClientAt.Sub(at) > clockJumpTolerance && !s.LastClientAt.IsZero() {
 		// The client's clock jumped back: forget times from the old clock.
-		s.LastClientAt, s.TurnEndClientAt = time.Time{}, time.Time{}
+		s.LastClientAt, s.TurnEndClientAt, s.BeganClientAt = time.Time{}, time.Time{}, time.Time{}
 		if !s.MainClientAt.IsZero() {
 			s.MainClientAt = longAgo // it has still been heard: see begin
 		}
@@ -310,8 +322,8 @@ func (t *transition) commit(source string) []Change {
 	return t.changes
 }
 
-// apply handles an event that is newer than everything seen before and returns
-// the reason when a stop is blocked.
+// apply handles an event that is newer than everything seen before, or a late
+// session end that still counts, and returns the reason when a stop is blocked.
 func (t *transition) apply(e hookproto.Event) (block string) {
 	s := t.s
 	main := e.AgentID == ""
