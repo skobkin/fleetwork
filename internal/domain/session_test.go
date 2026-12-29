@@ -669,6 +669,22 @@ func TestDirectoryIsWhereTheSessionStarted(t *testing.T) {
 	}
 }
 
+// After a missed session start a sub-agent may report first, from a worktree of
+// its own that is gone once it has finished.
+func TestDirectoryIsNotASubagents(t *testing.T) {
+	in := func(dir string) opt { return func(e *hookproto.Event) { e.CWD = dir } }
+	r := newRig(t)
+	r.apply(hookproto.EventPreToolUse, agent("a1"), tool("Bash"), use("t1"), in("/src/x/.claude/worktrees/w"))
+	r.apply(hookproto.EventPostToolUse, tool("Bash"), in("/src/x"))
+	if r.s.CWD != "/src/x" {
+		t.Errorf("after the main agent's first event: %q", r.s.CWD)
+	}
+	r.apply(hookproto.EventPostToolUse, tool("Bash"), in("/src/x/web"))
+	if r.s.CWD != "/src/x" {
+		t.Errorf("after the main agent moved: %q", r.s.CWD)
+	}
+}
+
 // The project belongs to that directory, so a card must not change groups when
 // the agent works elsewhere for a while.
 func TestProjectIsWhereTheSessionStarted(t *testing.T) {

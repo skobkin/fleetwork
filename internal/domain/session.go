@@ -260,6 +260,7 @@ type transition struct {
 	s       *Session
 	now     time.Time
 	created bool
+	unheard bool // no event of the main agent has been applied yet
 	from    State
 	since   time.Time
 	ended   *time.Time
@@ -268,7 +269,7 @@ type transition struct {
 
 func begin(s *Session, now time.Time) *transition {
 	return &transition{
-		s: s, now: now, created: s.StartedAt.IsZero(),
+		s: s, now: now, created: s.StartedAt.IsZero(), unheard: s.MainClientAt.IsZero(),
 		from: s.State, since: s.StateSince, ended: s.EndedAt,
 	}
 }
@@ -317,7 +318,7 @@ func (t *transition) apply(e hookproto.Event) (block string) {
 		s.State = StateIdle
 	}
 	if main {
-		s.identify(e)
+		s.identify(e, t.unheard)
 	}
 
 	switch e.Event {
@@ -480,10 +481,11 @@ func isPlanTool(name string) bool {
 // directory is the one the session was started or resumed in: resuming it means
 // going back there, and the agent may since have moved, even into a worktree that
 // is deleted later. The project is that directory's too; the branch may also come
-// from elsewhere in the project, such as a worktree.
-func (s *Session) identify(e hookproto.Event) {
+// from elsewhere in the project, such as a worktree. A session that a sub-agent
+// registered has that one's directory, so the main agent's first event replaces it.
+func (s *Session) identify(e hookproto.Event, first bool) {
 	started := e.Event == hookproto.EventSessionStart && e.Source != "compact"
-	if e.CWD != "" && (started || s.CWD == "") {
+	if e.CWD != "" && (started || first || s.CWD == "") {
 		s.CWD = e.CWD
 	}
 	project := clip(e.Project)
