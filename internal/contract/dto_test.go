@@ -49,6 +49,8 @@ func record(state domain.State) domain.SessionRecord {
 			item("3", "pending", nil, nil),
 		},
 	}
+	// Blocked and taken up again since it was first started.
+	plan.Items[1].StatusAt = ago(5 * time.Minute)
 	switch state {
 	case domain.StateWorking:
 		r.Plan = plan
@@ -269,8 +271,8 @@ func TestJSONNames(t *testing.T) {
 		"tool":         {d.Tool, "name started_at"},
 		"subagent":     {d.Subagents[0], "id type started_at ended_at"},
 		"plan":         {d.Plans[0], "id goal reason revision status created_at archived_at items"},
-		"item":         {d.Plans[0].Items[0], "id text status kind note created_at changed_at started_at finished_at"},
-		"summary item": {d.Items[0], "id text status kind started_at"},
+		"item":         {d.Plans[0].Items[0], "id text status kind note created_at changed_at status_at started_at finished_at"},
+		"summary item": {d.Items[0], "id text status kind status_at started_at"},
 		"event":        {d.Events[0], "id at kind data"},
 		"Machine": {
 			FromMachine(domain.Machine{}, "dev"),

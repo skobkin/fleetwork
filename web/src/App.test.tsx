@@ -167,7 +167,7 @@ describe('overview', () => {
     const list = items('One', 'Two', 'Three', 'Four', 'Five', 'Six').map((item, i) => ({
       ...item,
       status: i === 0 ? ('pending' as const) : ('in_progress' as const),
-      started_at: new Date(Date.now() - 12 * 60_000).toISOString()
+      status_at: new Date(Date.now() - 12 * 60_000).toISOString()
     }))
     await open('/', [recent({ project: 'fleet', branch: 'feat/x', goal: 'Add the logo', items: list })])
     const row = screen.getByRole('article')
@@ -204,6 +204,17 @@ describe('overview', () => {
     expect(row.textContent).toContain('Previous: Add login, 4 of 4 done')
     expect(row.querySelector('.progress')).toBeNull()
     expect(row.querySelector('.current')).toBeNull()
+  })
+
+  it('counts a resumed item from when it was taken up again', async () => {
+    const hour = 60 * 60_000
+    const resumed = {
+      ...items('Resumed')[0]!,
+      started_at: new Date(Date.now() - 15 * hour).toISOString(),
+      status_at: new Date(Date.now() - 5 * 60_000).toISOString()
+    }
+    await open('/', [recent({ items: [resumed] })])
+    expect(screen.getByRole('article').querySelector('.current li')!.textContent).toBe('In progressResumed · 5 min')
   })
 
   it('says that there is no plan once, without a badge', async () => {
@@ -380,7 +391,7 @@ describe('focus and ends on the overview', () => {
   })
 
   it('counts the running items of an ended session up to its end', async () => {
-    const list = [{ ...items('Step')[0]!, started_at: '2026-12-20T11:00:00Z' }]
+    const list = [{ ...items('Step')[0]!, status_at: '2026-12-20T11:00:00Z' }]
     replies['GET /api/v1/sessions?scope=history'] = () => [
       200,
       { sessions: [recent({ state: 'ended', ended_at: '2026-12-20T11:10:00Z', items: list })], next_before: null }
@@ -495,8 +506,24 @@ describe('details', () => {
     expect(plans.querySelectorAll('details.earlier')).toHaveLength(2)
   })
 
+  it('counts a resumed item from when it was taken up again', async () => {
+    const [plan, old] = detail.plans
+    const resumed = plan!.items.map((i) =>
+      i.status === 'in_progress' ? { ...i, status_at: new Date(Date.now() - 5 * 60_000).toISOString() } : i
+    )
+    replies['GET /api/v1/sessions/7'] = () => [200, { ...detail, plans: [{ ...plan!, items: resumed }, old] }]
+    await open('/sessions/7')
+    await screen.findAllByText('Step 2')
+    expect(document.querySelector('.items [data-status="in_progress"] .item-time')!.textContent).toBe('5 min so far')
+  })
+
   it('counts the running items of an ended session up to its end', async () => {
-    replies['GET /api/v1/sessions/7'] = () => [200, { ...detail, state: 'ended', ended_at: '2026-12-29T11:40:00Z' }]
+    const [plan, old] = detail.plans
+    const running = plan!.items.map((i) => (i.status === 'in_progress' ? { ...i, status_at: '2026-12-29T11:30:00Z' } : i))
+    replies['GET /api/v1/sessions/7'] = () => [
+      200,
+      { ...detail, state: 'ended', ended_at: '2026-12-29T11:40:00Z', plans: [{ ...plan!, items: running }, old] }
+    ]
     await open('/sessions/7')
     await screen.findAllByText('Step 2')
     const row = document.querySelector('.items [data-status="in_progress"] .item-time')!

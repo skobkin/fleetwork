@@ -309,17 +309,18 @@ components:
     SummaryItem:
       type: object
       additionalProperties: false
-      required: [id, text, status, kind, started_at]
+      required: [id, text, status, kind, status_at, started_at]
       properties:
         id: {type: string}
         text: {type: string}
         status: {type: string, enum: [pending, in_progress, blocked, done, cancelled]}
         kind: {type: string, enum: ['', research, design, code, test, review, docs, release]}
-        started_at: {type: [string, 'null'], format: date-time}
+        status_at: {type: string, format: date-time, description: 'when the status last changed; a running item counts from here'}
+        started_at: {type: [string, 'null'], format: date-time, description: when the item was first started}
     Item:
       type: object
       additionalProperties: false
-      required: [id, text, status, kind, note, created_at, changed_at, started_at, finished_at]
+      required: [id, text, status, kind, note, created_at, changed_at, status_at, started_at, finished_at]
       properties:
         id: {type: string}
         text: {type: string}
@@ -328,7 +329,8 @@ components:
         note: {type: string}
         created_at: {type: string, format: date-time}
         changed_at: {type: string, format: date-time}
-        started_at: {type: [string, 'null'], format: date-time}
+        status_at: {type: string, format: date-time, description: 'when the status last changed; a running item counts from here'}
+        started_at: {type: [string, 'null'], format: date-time, description: when the item was first started}
         finished_at: {type: [string, 'null'], format: date-time}
     Plan:
       type: object

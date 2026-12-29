@@ -50,7 +50,7 @@ const obj = <T,>(shape: Shape<T>): Check => (v) => {
 const subagent = obj<Subagent>({ id: str, type: str, started_at: time, ended_at: orNull(time) })
 const status = oneOf('pending', 'in_progress', 'blocked', 'done', 'cancelled')
 const kind = oneOf('', 'research', 'design', 'code', 'test', 'review', 'docs', 'release')
-const summaryItem = obj<SummaryItem>({ id: str, text: str, status, kind, started_at: orNull(time) })
+const summaryItem = obj<SummaryItem>({ id: str, text: str, status, kind, status_at: time, started_at: orNull(time) })
 const summaryShape: Shape<Summary> = {
   id: num,
   machine: obj<Summary['machine']>({ id: num, name: str }),
@@ -91,6 +91,7 @@ const item = obj<Item>({
   note: str,
   created_at: time,
   changed_at: time,
+  status_at: time,
   started_at: orNull(time),
   finished_at: orNull(time)
 })

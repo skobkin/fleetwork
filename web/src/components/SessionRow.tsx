@@ -44,7 +44,7 @@ export function SessionRow({ session: s, now }: { session: Summary; now: number 
                 <StatusIcon status={item.status} />
                 <span>
                   <bdi>{item.text}</bdi>
-                  {item.started_at && ` · ${runningFor(item.started_at, s.ended_at, now)}`}
+                  {` · ${runningFor(item.status_at, s.ended_at, now)}`}
                 </span>
               </li>
             ))}

@@ -22,9 +22,9 @@ export function since(iso: string, now: number): number {
   return now - Date.parse(iso)
 }
 
-/** How long an item has been in progress; nothing runs on after its session has ended. */
-export function runningFor(startedAt: string, endedAt: string | null, now: number): string {
-  return duration(since(startedAt, endedAt === null ? now : Date.parse(endedAt)))
+/** How long an item has been in progress since it last became so; nothing runs on after its session has ended. */
+export function runningFor(statusAt: string, endedAt: string | null, now: number): string {
+  return duration(since(statusAt, endedAt === null ? now : Date.parse(endedAt)))
 }
 
 export function ago(iso: string, now: number): string {

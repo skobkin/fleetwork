@@ -115,8 +115,8 @@ function itemTime(item: Item, endedAt: string | null, now: number): string {
   if (item.finished_at) {
     return ago(item.finished_at, now)
   }
-  if (item.status === 'in_progress' && item.started_at) {
-    const time = runningFor(item.started_at, endedAt, now)
+  if (item.status === 'in_progress') {
+    const time = runningFor(item.status_at, endedAt, now)
 
     return endedAt === null ? `${time} so far` : time
   }

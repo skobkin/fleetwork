@@ -6,9 +6,9 @@ import { items, session } from '../test/fixtures'
 import { closeTasks, TaskPopover } from './TaskPopover'
 
 const list: SummaryItem[] = [
-  { id: 'p1.1', text: 'Read the code', status: 'done', kind: '', started_at: null },
-  { id: 'p1.2', text: 'Write tests', status: 'in_progress', kind: '', started_at: '2026-12-29T11:48:00Z' },
-  { id: 'p1.3', text: 'Old idea', status: 'cancelled', kind: '', started_at: null }
+  { id: 'p1.1', text: 'Read the code', status: 'done', kind: '', status_at: '2026-12-29T11:40:00Z', started_at: null },
+  { id: 'p1.2', text: 'Write tests', status: 'in_progress', kind: '', status_at: '2026-12-29T11:48:00Z', started_at: '2026-12-29T11:48:00Z' },
+  { id: 'p1.3', text: 'Old idea', status: 'cancelled', kind: '', status_at: '2026-12-29T11:40:00Z', started_at: null }
 ]
 const counts = { total: 2, done: 1, in_progress: 1, blocked: 0, pending: 0, cancelled: 1 }
 const now = Date.parse('2026-12-29T12:00:00Z')
@@ -390,6 +390,14 @@ describe('TaskPopover', () => {
     enter(b!.parentElement!)
     await wait(500)
     expect([a!.getAttribute('aria-expanded'), b!.getAttribute('aria-expanded')]).toEqual(['true', 'false'])
+  })
+
+  it('counts a resumed item from when it was taken up again', () => {
+    vi.setSystemTime(now)
+    const resumed = { ...list[1]!, status_at: '2026-12-29T11:55:00Z' }
+    show(one({ items: [resumed] }))
+    click(button())
+    expect(popup()!.querySelector('.item-time')!.textContent).toBe('5 min')
   })
 
   it('counts the time of an ended session up to its end', () => {

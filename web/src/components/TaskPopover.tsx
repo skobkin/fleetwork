@@ -102,8 +102,8 @@ function TaskList({ session: s, now }: { session: Summary; now: number }) {
             ) : (
               <bdi>{item.text}</bdi>
             )}
-            {item.status === 'in_progress' && item.started_at && (
-              <span class="item-time">{runningFor(item.started_at, s.ended_at, now)}</span>
+            {item.status === 'in_progress' && (
+              <span class="item-time">{runningFor(item.status_at, s.ended_at, now)}</span>
             )}
           </li>
         ))}

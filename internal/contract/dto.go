@@ -91,6 +91,7 @@ type ItemSummary struct {
 	Text      string            `json:"text"`
 	Status    domain.ItemStatus `json:"status"`
 	Kind      domain.ItemKind   `json:"kind"`
+	StatusAt  time.Time         `json:"status_at"` // when the status last changed
 	StartedAt *time.Time        `json:"started_at"`
 }
 
@@ -103,6 +104,7 @@ type Item struct {
 	Note       string            `json:"note"`
 	CreatedAt  time.Time         `json:"created_at"`
 	ChangedAt  time.Time         `json:"changed_at"`
+	StatusAt   time.Time         `json:"status_at"` // when the status last changed
 	StartedAt  *time.Time        `json:"started_at"`
 	FinishedAt *time.Time        `json:"finished_at"`
 }
@@ -249,7 +251,7 @@ func FromSession(rec domain.SessionRecord, now time.Time) Summary {
 		out.PlanOver = p.Rearmed
 		for _, it := range p.Items {
 			out.Items = append(out.Items, ItemSummary{
-				ID: it.ID, Text: it.Text, Status: it.Status, Kind: it.Kind, StartedAt: it.StartedAt,
+				ID: it.ID, Text: it.Text, Status: it.Status, Kind: it.Kind, StatusAt: it.StatusAt, StartedAt: it.StartedAt,
 			})
 		}
 	}
@@ -269,7 +271,8 @@ func FromDetail(d domain.SessionDetail, now time.Time) Detail {
 		for _, it := range p.Items {
 			plan.Items = append(plan.Items, Item{
 				ID: it.ID, Text: it.Text, Status: it.Status, Kind: it.Kind, Note: it.Note,
-				CreatedAt: it.CreatedAt, ChangedAt: it.ChangedAt, StartedAt: it.StartedAt, FinishedAt: it.FinishedAt,
+				CreatedAt: it.CreatedAt, ChangedAt: it.ChangedAt, StatusAt: it.StatusAt, StartedAt: it.StartedAt,
+				FinishedAt: it.FinishedAt,
 			})
 		}
 		out.Plans = append(out.Plans, plan)

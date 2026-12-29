@@ -28,6 +28,8 @@ export interface SummaryItem {
   text: string
   status: ItemStatus
   kind: ItemKind
+  /** When the status last changed: a running item counts from here. */
+  status_at: string
   started_at: string | null
 }
 
@@ -72,6 +74,7 @@ export interface Item {
   note: string
   created_at: string
   changed_at: string
+  status_at: string
   started_at: string | null
   finished_at: string | null
 }

@@ -30,6 +30,7 @@
           "text": "Step 1",
           "status": "done",
           "kind": "research",
+          "status_at": "2026-12-29T11:59:00Z",
           "started_at": "2026-12-29T11:20:00Z"
         },
         {
@@ -37,6 +38,7 @@
           "text": "Step 2",
           "status": "done",
           "kind": "code",
+          "status_at": "2026-12-29T11:55:00Z",
           "started_at": "2026-12-29T11:30:00Z"
         },
         {
@@ -44,6 +46,7 @@
           "text": "Step 3",
           "status": "done",
           "kind": "",
+          "status_at": "2026-12-29T11:59:00Z",
           "started_at": null
         }
       ],
