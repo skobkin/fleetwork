@@ -61,7 +61,8 @@ func (s *Store) WithSession(
 			Scan(&revokedAt, &keyHash)
 		switch {
 		case errors.Is(err, sql.ErrNoRows):
-			return ErrNotFound
+			// Deleted since its key was checked.
+			return ErrMachineRevoked
 		case err != nil:
 			return err
 		case revokedAt != 0 || !keyStillCurrent(ctx, keyHash):

@@ -526,3 +526,77 @@ func TestNotifiesAfterCommit(t *testing.T) {
 		t.Errorf("read %q, want %q", read, want)
 	}
 }
+
+func TestDeleteMachine(t *testing.T) {
+	w := newWorld(t)
+	gone, kept := w.machine("gone"), w.machine("kept")
+	event := func(machine int64, name, session string) error {
+		_, err := w.svc.HandleEvent(context.Background(), machine, hookproto.Event{
+			V: 1, ClientVersion: "1.0.0", Harness: "claude", Event: name, At: w.clock.Now(),
+			SessionID: session, CWD: "/src",
+		})
+
+		return err
+	}
+	for _, c := range []struct {
+		machine       int64
+		name, session string
+	}{{gone, "UserPromptSubmit", "one"}, {gone, "SessionEnd", "one"}, {gone, "UserPromptSubmit", "two"},
+		{kept, "UserPromptSubmit", "three"}} {
+		if err := event(c.machine, c.name, c.session); err != nil {
+			t.Fatal(err)
+		}
+	}
+	w.notes.all()
+
+	if err := w.svc.DeleteMachine(context.Background(), gone); err != nil {
+		t.Fatal(err)
+	}
+	if calls := w.notes.all(); !slices.Equal(calls, []string{"removed [1 2]", "machines"}) {
+		t.Errorf("%q", calls)
+	}
+	if err := w.svc.DeleteMachine(context.Background(), gone); !errors.Is(err, sqlite.ErrNotFound) {
+		t.Errorf("again: %v", err)
+	}
+	if calls := w.notes.all(); len(calls) != 0 {
+		t.Errorf("told of nothing: %q", calls)
+	}
+
+	// What was under way counts as revoked, and brings nothing back.
+	if err := event(gone, "UserPromptSubmit", "two"); !errors.Is(err, fleet.ErrMachineRevoked) {
+		t.Errorf("event: %v", err)
+	}
+	_, err := w.svc.SetPlan(context.Background(), gone, fleet.Identity{Harness: "claude", SessionID: "two"},
+		domain.SetPlanInput{Goal: "g", Items: []domain.SetItem{{Text: "t"}}})
+	if !errors.Is(err, fleet.ErrMachineRevoked) {
+		t.Errorf("plan: %v", err)
+	}
+	// Nothing is left to report about the deleted sessions.
+	if err := w.svc.Sweep(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if calls := w.notes.take(); len(calls) != 0 {
+		t.Errorf("sweep: %q", calls)
+	}
+}
+
+// The sweeper has listed a session when its machine is deleted.
+func TestDeleteMachineDuringSweep(t *testing.T) {
+	w := newWorld(t)
+	m := w.machine("gone")
+	if _, err := w.svc.HandleEvent(context.Background(), m, hookproto.Event{
+		V: 1, Harness: "claude", Event: "UserPromptSubmit", At: w.clock.Now(), SessionID: "one", CWD: "/src",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	w.clock.Advance(24 * time.Hour)
+	// The sweeper reads the clock once it has the list.
+	w.clock.onNow = func() {
+		if err := w.svc.DeleteMachine(context.Background(), m); err != nil {
+			t.Error(err)
+		}
+	}
+	if err := w.svc.Sweep(context.Background()); err != nil {
+		t.Errorf("sweep: %v", err)
+	}
+}

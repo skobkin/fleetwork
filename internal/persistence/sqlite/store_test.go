@@ -197,7 +197,8 @@ func TestSessionsBelongToTheirMachine(t *testing.T) {
 	if _, err := s.WithSession(ctx, a.ID, "codex", "same", false, nil); !errors.Is(err, ErrUnknownSession) {
 		t.Errorf("err = %v", err)
 	}
-	if _, err := s.WithSession(ctx, 999, "claude", "x", true, nil); !errors.Is(err, ErrNotFound) {
+	// A missing machine has been deleted, which counts as revoked.
+	if _, err := s.WithSession(ctx, 999, "claude", "x", true, nil); !errors.Is(err, ErrMachineRevoked) {
 		t.Errorf("unknown machine: %v", err)
 	}
 }

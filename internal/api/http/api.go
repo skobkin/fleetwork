@@ -31,11 +31,18 @@ type Notifier interface {
 	MachinesChanged()
 }
 
+// Sessions deletes machines: it also forgets their sessions and tells the
+// open web interfaces. *fleet.Service does.
+type Sessions interface {
+	DeleteMachine(ctx context.Context, id int64) error
+}
+
 // APIConfig is what the REST endpoints need. All fields are required.
 type APIConfig struct {
-	Store  Store
-	Notify Notifier
-	Clock  func() time.Time
+	Store    Store
+	Notify   Notifier
+	Sessions Sessions
+	Clock    func() time.Time
 	// NewKey creates a machine key: machinekey.Generate.
 	NewKey        func() (key, prefix string, hash [32]byte, err error)
 	Version       string
@@ -57,6 +64,7 @@ func NewAPI(cfg APIConfig) http.Handler {
 	mux.HandleFunc("POST /api/v1/machines", a.createMachine)
 	mux.HandleFunc("POST /api/v1/machines/{id}/key", a.replaceKey)
 	mux.HandleFunc("DELETE /api/v1/machines/{id}/key", a.revokeKey)
+	mux.HandleFunc("DELETE /api/v1/machines/{id}", a.deleteMachine)
 
 	return mux
 }

@@ -94,6 +94,29 @@ func (silent) SessionChanged(int64)    {}
 func (silent) SessionsRemoved([]int64) {}
 func (silent) MachinesChanged()        {}
 
+// DeleteMachine deletes a machine with its sessions and history. It returns
+// sqlite.ErrNotFound for an unknown machine. A write that is under way either
+// finds the machine gone, or has its sessions deleted with it.
+func (s *Service) DeleteMachine(ctx context.Context, machineID int64) error {
+	ids, err := s.store.DeleteMachine(ctx, machineID)
+	if err != nil {
+		return err
+	}
+	s.mu.Lock()
+	for _, id := range ids {
+		delete(s.seen, id)
+	}
+	delete(s.touched, machineID)
+	s.mu.Unlock()
+	slog.InfoContext(ctx, "machine deleted", "machine", machineID, "sessions", len(ids))
+	if len(ids) > 0 {
+		s.notify.SessionsRemoved(ids)
+	}
+	s.notify.MachinesChanged()
+
+	return nil
+}
+
 // HandleEvent applies a hook event of a machine, registering its session if
 // needed, and returns what the hook should tell the agent.
 func (s *Service) HandleEvent(ctx context.Context, machineID int64, e hookproto.Event) (hookproto.Reply, error) {

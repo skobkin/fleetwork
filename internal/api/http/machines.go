@@ -95,3 +95,16 @@ func (a api) revokeKey(w http.ResponseWriter, r *http.Request) {
 	a.Notify.MachinesChanged()
 	w.WriteHeader(http.StatusNoContent)
 }
+
+func (a api) deleteMachine(w http.ResponseWriter, r *http.Request) {
+	id, ok := pathID(w, r)
+	if !ok {
+		return
+	}
+	if err := a.Sessions.DeleteMachine(r.Context(), id); err != nil {
+		fail(w, err)
+
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}

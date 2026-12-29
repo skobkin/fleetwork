@@ -68,5 +68,6 @@ export const api = {
   machines: () => request<{ machines: Machine[] }>('GET', '/machines'),
   createMachine: (name: string) => request<MachineKey>('POST', '/machines', { name }, true),
   replaceKey: (id: number) => request<MachineKey>('POST', `/machines/${id}/key`, undefined, true),
-  revokeKey: (id: number) => request<void>('DELETE', `/machines/${id}/key`)
+  revokeKey: (id: number) => request<void>('DELETE', `/machines/${id}/key`),
+  deleteMachine: (id: number) => request<void>('DELETE', `/machines/${id}`)
 }

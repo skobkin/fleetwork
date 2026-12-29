@@ -662,7 +662,9 @@ describe('details', () => {
 
   it('says when the session is gone', async () => {
     await open('/sessions/99')
-    await screen.findByText(/no longer exists/)
+    await screen.findByText(
+      'This session no longer exists. It was deleted with its machine or after the retention time.'
+    )
   })
 })
 
@@ -678,6 +680,88 @@ describe('history', () => {
     await screen.findByText('Older work')
     expect(screen.getByText('Add login')).toBeTruthy()
     expect(screen.queryByRole('button', { name: 'Show older sessions' })).toBeNull()
+  })
+
+  const first = history.sessions[0]!
+  const older = { ...first, id: 4, goal: 'Older work' }
+  const other = { ...first, id: 3, goal: 'Other work' }
+
+  /** A history of two pages on a server that can delete from it. */
+  function serve(): { gone: Set<number> } {
+    const server = { gone: new Set<number>() }
+    const page = (sessions: Summary[], next: number | null): Reply => [
+      200,
+      { sessions: sessions.filter((s) => !server.gone.has(s.id)), next_before: next }
+    ]
+    replies['GET /api/v1/sessions?scope=history'] = () => page([first as Summary, other as Summary], 5)
+    replies['GET /api/v1/sessions?scope=history&before=5'] = () => page([older as Summary], null)
+
+    return server
+  }
+
+  async function openBoth(): Promise<void> {
+    await open('/history')
+    fireEvent.click(await screen.findByRole('button', { name: 'Show older sessions' }))
+    await screen.findByRole('link', { name: 'Older work' })
+  }
+
+  it('drops deleted sessions at once, several of them', async () => {
+    const server = serve()
+    await openBoth()
+    server.gone.add(first.id).add(older.id)
+    await act(() => {
+      FakeSocket.last.send({ type: 'session_removed', id: older.id })
+      FakeSocket.last.send({ type: 'session_removed', id: first.id })
+      // Not listed here: a live session that ended.
+      FakeSocket.last.send({ type: 'session_removed', id: 99 })
+    })
+    await waitFor(() => expect(screen.queryByRole('link', { name: 'Older work' })).toBeNull())
+    expect(screen.queryByRole('link', { name: 'Add login' })).toBeNull()
+    expect(screen.getByRole('link', { name: 'Other work' })).toBeTruthy()
+  })
+
+  it('keeps a listed session that was only reported as gone from the live ones', async () => {
+    serve()
+    await openBoth()
+    // Resumed and ended again.
+    await act(() => FakeSocket.last.send({ type: 'session_removed', id: older.id }))
+    await act(() => new Promise((r) => setTimeout(r, 20)))
+    expect(screen.getByRole('link', { name: 'Older work' })).toBeTruthy()
+  })
+
+  it('loads again after a reconnect, which a long list of deletions causes', async () => {
+    const server = serve()
+    await openBoth()
+    server.gone.add(older.id)
+    await act(() => FakeSocket.last.send({ type: 'snapshot', server_time: at(), sessions: [] }))
+    await waitFor(() => expect(screen.queryByRole('link', { name: 'Older work' })).toBeNull())
+    expect(screen.getByRole('link', { name: 'Add login' })).toBeTruthy()
+  })
+
+  it('does not show what was deleted while it was loading', async () => {
+    const server = serve()
+    const plain = fetch
+    let release = (): void => {}
+    let held = false
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string, init?: RequestInit) => {
+        const response = await plain(url, init)
+        if (!held && url === '/api/v1/sessions?scope=history') {
+          held = true
+          await new Promise<void>((r) => (release = r))
+        }
+
+        return response
+      })
+    )
+    await open('/history')
+    await waitFor(() => expect(held).toBe(true))
+    server.gone.add(other.id)
+    await act(() => FakeSocket.last.send({ type: 'session_removed', id: other.id }))
+    await act(() => release())
+    await screen.findByRole('link', { name: 'Add login' })
+    await waitFor(() => expect(screen.queryByRole('link', { name: 'Other work' })).toBeNull())
   })
 })
 
@@ -794,6 +878,64 @@ describe('machines', () => {
     await waitFor(() => expect(add.disabled).toBe(true))
     await screen.findByText(machineKey.key)
     expect(calls.filter((c) => c === 'POST /api/v1/machines')).toHaveLength(1)
+  })
+
+  const deletion = "This deletes the machine, its key and all its sessions, including the history. It can't be undone."
+
+  it('asks before it deletes a machine, with the safe answer focused', async () => {
+    const row = await openRow('dev-vm')
+    fireEvent.click(within(row).getByRole('button', { name: 'Delete machine' }))
+    expect(within(row).getByText(deletion)).toBeTruthy()
+    await focused(() => within(row).getByRole('button', { name: 'Keep the machine' }))
+    expect(within(row).getByRole('button', { name: 'Yes, delete' })).not.toBe(document.activeElement)
+    fireEvent.click(within(row).getByRole('button', { name: 'Keep the machine' }))
+    await focused(() => row)
+    expect(calls).not.toContain('DELETE /api/v1/machines/2')
+  })
+
+  /** The server lists what has not been deleted. */
+  function deletable(): void {
+    const left = new Map(machines.machines.map((m) => [m.id, m]))
+    replies['GET /api/v1/machines'] = () => [200, { machines: [...left.values()] }]
+    for (const id of left.keys()) {
+      replies[`DELETE /api/v1/machines/${id}`] = () => {
+        left.delete(id)
+
+        return [204, null]
+      }
+    }
+  }
+
+  async function remove(name: string): Promise<void> {
+    const row = screen.getByRole('heading', { name }).closest('li')!
+    const start = within(row).getByRole<HTMLButtonElement>('button', { name: 'Delete machine' })
+    await waitFor(() => expect(start.disabled).toBe(false))
+    fireEvent.click(start)
+    fireEvent.click(within(row).getByRole('button', { name: 'Yes, delete' }))
+    await waitFor(() => expect(screen.queryByRole('heading', { name })).toBeNull())
+  }
+
+  it('deletes machines, also revoked ones, and moves the focus on', async () => {
+    deletable()
+    await open('/machines')
+    await screen.findByRole('heading', { name: 'dev-vm' })
+    await remove('dev-vm')
+    expect(calls).toContain('DELETE /api/v1/machines/2')
+    // To the row that took its place, and to the page's title when none is left.
+    await focused(() => screen.getByRole('heading', { name: 'old laptop' }).closest('li')!)
+    await remove('old laptop')
+    await focused(() => screen.getByRole('heading', { level: 1, name: 'Machines' }))
+  })
+
+  it('hides the shown key of a deleted machine', async () => {
+    deletable()
+    replies['POST /api/v1/machines/2/key'] = () => [200, machineKey]
+    const row = await openRow('dev-vm')
+    fireEvent.click(within(row).getByRole('button', { name: 'Replace key' }))
+    fireEvent.click(within(row).getByRole('button', { name: 'Yes, replace' }))
+    await screen.findByText(machineKey.key)
+    await remove('dev-vm')
+    await waitFor(() => expect(document.body.textContent).not.toContain(machineKey.key))
   })
 
   it('asks before it revokes a key', async () => {

@@ -17,10 +17,27 @@ interface RowProps {
   busy: boolean
   onReplace: () => void
   onRevoke: () => void
+  onDelete: () => void
 }
 
-function MachineRow({ machine: m, now, busy, onReplace, onRevoke }: RowProps) {
-  const [asking, setAsking] = useState<'replace' | 'revoke' | null>(null)
+/** What is asked before an action that can't be taken back. */
+const questions = {
+  replace: {
+    text: 'The old key stops working at once. Sessions and history stay.',
+    yes: 'Yes, replace',
+    no: 'Keep the key'
+  },
+  revoke: { text: 'The key stops working at once and the open sessions end.', yes: 'Yes, revoke', no: 'Keep the key' },
+  delete: {
+    text: "This deletes the machine, its key and all its sessions, including the history. It can't be undone.",
+    yes: 'Yes, delete',
+    no: 'Keep the machine'
+  }
+}
+
+function MachineRow({ machine: m, now, busy, onReplace, onRevoke, onDelete }: RowProps) {
+  const [asking, setAsking] = useState<keyof typeof questions | null>(null)
+  const actions = { replace: onReplace, revoke: onRevoke, delete: onDelete }
   const revoked = m.key_prefix === null
   const row = useRef<HTMLLIElement>(null)
   // The safe answer takes the focus, so that a held Enter confirms nothing.
@@ -71,24 +88,18 @@ function MachineRow({ machine: m, now, busy, onReplace, onRevoke }: RowProps) {
               Revoke key
             </button>
           )}
+          <button type="button" class="danger" disabled={busy} onClick={() => setAsking('delete')}>
+            Delete machine
+          </button>
         </p>
       ) : (
         <div class="actions">
-          <p>
-            {asking === 'replace'
-              ? 'The old key stops working at once. Sessions and history stay.'
-              : 'The key stops working at once and the open sessions end.'}
-          </p>
-          <button
-            type="button"
-            class="danger"
-            disabled={busy}
-            onClick={() => answer(asking === 'replace' ? onReplace : onRevoke)}
-          >
-            {asking === 'replace' ? 'Yes, replace' : 'Yes, revoke'}
+          <p>{questions[asking].text}</p>
+          <button type="button" class="danger" disabled={busy} onClick={() => answer(actions[asking])}>
+            {questions[asking].yes}
           </button>
           <button ref={keep} type="button" onClick={() => answer()}>
-            Keep the key
+            {questions[asking].no}
           </button>
         </div>
       )}
@@ -110,6 +121,10 @@ export function Machines() {
   // The key lives only here, so it is gone once the page is left.
   const [created, setCreated] = useState<CreatedKey | null>(null)
   const [busy, setBusy] = useState(false)
+  const title = useRef<HTMLHeadingElement>(null)
+  const list = useRef<HTMLUListElement>(null)
+  /** Where the latest deleted machine was in the list. */
+  const [deleted, setDeleted] = useState<{ at: number } | null>(null)
   // Set at once: a second click can come before the buttons are disabled.
   const running = useRef(false)
 
@@ -166,6 +181,28 @@ export function Machines() {
     setCreated({ ...(await request), replaced })
   }
 
+  const remove = async (id: number, at: number): Promise<void> => {
+    const done = await run(async () => {
+      await api.deleteMachine(id)
+      setCreated((c) => (c?.machine.id === id ? null : c))
+      // Also if the list cannot be loaded now.
+      setMachines((old) => old?.filter((m) => m.id !== id) ?? null)
+    })
+    if (done) {
+      setDeleted({ at })
+    }
+  }
+
+  // The deleted row has taken the focus with it: the row now in its place gets
+  // it, or else the title.
+  useEffect(() => {
+    if (deleted && document.activeElement === document.body) {
+      const rows = list.current?.querySelectorAll<HTMLElement>(':scope > li')
+      const next = rows?.[Math.min(deleted.at, rows.length - 1)]
+      ;(next ?? title.current)?.focus()
+    }
+  }, [deleted])
+
   const add = async (e: Event): Promise<void> => {
     e.preventDefault()
     if (await run(() => show(api.createMachine(name.trim()), false))) {
@@ -175,7 +212,9 @@ export function Machines() {
 
   return (
     <>
-      <h1>Machines</h1>
+      <h1 ref={title} tabIndex={-1}>
+        Machines
+      </h1>
       <form class="add" onSubmit={(e) => void add(e)}>
         <label>
           Machine name
@@ -199,8 +238,8 @@ export function Machines() {
       ) : machines.length === 0 ? (
         <p class="empty">No machines yet. Add one to get its key and setup commands.</p>
       ) : (
-        <ul class="plain">
-          {machines.map((m) => (
+        <ul class="plain" ref={list}>
+          {machines.map((m, at) => (
             <MachineRow
               key={m.id}
               machine={m}
@@ -213,6 +252,7 @@ export function Machines() {
                   setCreated((c) => (c?.machine.id === m.id ? null : c))
                 })
               }
+              onDelete={() => void remove(m.id, at)}
             />
           ))}
         </ul>

@@ -158,6 +158,10 @@ docker compose exec fleetwork fleetwork keys list
 docker compose exec fleetwork fleetwork keys revoke <machine name or id>
 ```
 
+Revoking a key ends the machine's open sessions and keeps their history.
+"Delete machine" on the Machines page removes the machine, its key and all its
+sessions, the history included. It can't be undone.
+
 ## Installing on a machine
 
 Create a key for the machine first. Below, `https://fleetwork.example.com` and
@@ -368,8 +372,9 @@ rm -r ~/.config/fleetwork
 rm -rf ~/.local/state/fleetwork
 ```
 
-Delete `~/.local/share/fleetwork-plugin` too if you installed from a release, and
-revoke the machine's key on the Machines page.
+Delete `~/.local/share/fleetwork-plugin` too if you installed from a release.
+Then, on the Machines page, revoke the machine's key, or delete the machine to
+remove its history too.
 
 ## Troubleshooting
 

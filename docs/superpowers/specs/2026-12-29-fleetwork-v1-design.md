@@ -145,7 +145,8 @@ One plugin (`plugin/`) for both harnesses with the hooks and a short skill. Hook
 - **Icons:** item statuses, session states and timeline entries each have their own shape, so colour is never the only difference.
 - **Badges:** no plan (not in plan mode or during a command), left in progress (idle or quiet with an item in progress), bulk-ticked (3+ items finished within 5 s, not once a later prompt has made the plan a previous one). Cards show only "left in progress", as the goal line already says that there is no plan; the session page shows that and "bulk-ticked".
 - **History:** ended sessions, deleted after `FW_RETENTION_DAYS` (default 30).
-- **Machines:** add a machine, replace or revoke its key; shows last use and client version. See below.
+- **Machines:** add a machine, replace or revoke its key, or delete it; shows last use and client version. See below.
+- **Deleting a machine** removes its row and, by cascade, its key, sessions and history, after a confirmation. Writes and sweeps under way count as revoked. Open pages drop the sessions at once.
 - **Live updates:** WebSocket sends a snapshot, then changes; reconnects with backoff and shows connection status.
 - Agent text is always rendered as plain text.
 

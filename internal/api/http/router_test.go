@@ -59,6 +59,7 @@ var table = []struct{ method, path, handler, auth string }{
 	{"GET", "/api/v1/sessions/{id}", "api", "ui"},
 	{"GET", "/api/v1/machines", "api", "ui"},
 	{"POST", "/api/v1/machines", "api", "ui"},
+	{"DELETE", "/api/v1/machines/{id}", "api", "ui"},
 	{"POST", "/api/v1/machines/{id}/key", "api", "ui"},
 	{"DELETE", "/api/v1/machines/{id}/key", "api", "ui"},
 	{"GET", "/api/v1/ws", "ws", "ui"},

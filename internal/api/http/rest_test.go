@@ -23,6 +23,7 @@ import (
 	"fleetwork/internal/auth/ui"
 	"fleetwork/internal/contract"
 	"fleetwork/internal/domain"
+	"fleetwork/internal/fleet"
 	"fleetwork/internal/hookproto"
 	"fleetwork/internal/oastest"
 	"fleetwork/internal/persistence/sqlite"
@@ -32,9 +33,12 @@ const origin = "https://fw.example.com"
 
 type notes struct {
 	changed  []int64
+	removed  []int64
 	machines int
 }
 
+func (n *notes) SessionChanged(id int64)     { n.changed = append(n.changed, id) }
+func (n *notes) SessionsRemoved(ids []int64) { n.removed = append(n.removed, ids...) }
 func (n *notes) SessionsChanged(ids []int64) { n.changed = append(n.changed, ids...) }
 func (n *notes) MachinesChanged()            { n.machines++ }
 
@@ -77,7 +81,8 @@ func newServer(t *testing.T) *server {
 		RequireUI: auth.Require, Login: auth.Login(), Logout: auth.Logout(),
 		API: httpapi.NewAPI(httpapi.APIConfig{
 			Store: store, Notify: s.notes, Clock: clock, NewKey: machinekey.Generate,
-			Version: "v1.2.0", PublicURL: origin, RetentionDays: 30,
+			Sessions: fleet.New(store, fleet.Config{IdleEnd: time.Hour, Retention: time.Hour}, clock, s.notes),
+			Version:  "v1.2.0", PublicURL: origin, RetentionDays: 30,
 		}),
 	})
 	w := s.do("POST", "/api/v1/login", "/api/v1/login", `{"password":"pw"}`)
@@ -252,6 +257,38 @@ func TestMachines(t *testing.T) {
 	}
 }
 
+func TestDeleteMachine(t *testing.T) {
+	s := newServer(t)
+	created := s.addMachine()
+	id := created.Machine.ID
+	open := s.event(id, "one", "UserPromptSubmit", "v1.2.0")
+	over := s.event(id, "two", "UserPromptSubmit", "v1.2.0")
+	s.event(id, "two", "SessionEnd", "v1.2.0")
+
+	path := "/api/v1/machines/" + strconv.FormatInt(id, 10)
+	before := s.notes.machines
+	if w := s.do("DELETE", "/api/v1/machines/{id}", path, ""); w.Code != 204 {
+		t.Fatalf("%d %s", w.Code, w.Body)
+	}
+	slices.Sort(s.notes.removed)
+	if s.works(created.Key) || !slices.Equal(s.notes.removed, []int64{open, over}) || s.notes.machines != before+1 {
+		t.Errorf("removed %v, told of machines %d times", s.notes.removed, s.notes.machines-before)
+	}
+	list := decode[contract.MachineList](t, s.do("GET", "/api/v1/machines", "/api/v1/machines", ""))
+	if len(list.Machines) != 0 {
+		t.Errorf("%+v", list.Machines)
+	}
+	session := "/api/v1/sessions/" + strconv.FormatInt(over, 10)
+	if w := s.do("GET", "/api/v1/sessions/{id}", session, ""); w.Code != 404 {
+		t.Errorf("session: %d", w.Code)
+	}
+	for _, id := range []string{strconv.FormatInt(id, 10), "99", "0", "-1", "x"} {
+		if w := s.do("DELETE", "/api/v1/machines/{id}", "/api/v1/machines/"+id, ""); w.Code != 404 {
+			t.Errorf("delete %s: %d", id, w.Code)
+		}
+	}
+}
+
 func TestSessions(t *testing.T) {
 	s := newServer(t)
 	list := func(query string) contract.SessionList {
@@ -326,6 +363,7 @@ func TestProtection(t *testing.T) {
 		{"POST", "/api/v1/machines", "/api/v1/machines", `{"name":"x"}`},
 		{"POST", "/api/v1/machines/{id}/key", path, ""},
 		{"DELETE", "/api/v1/machines/{id}/key", path, ""},
+		{"DELETE", "/api/v1/machines/{id}", strings.TrimSuffix(path, "/key"), ""},
 		{"POST", "/api/v1/logout", "/api/v1/logout", ""},
 	}
 	for _, c := range writes {

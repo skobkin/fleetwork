@@ -94,6 +94,36 @@ func (s *Store) RevokeKey(ctx context.Context, id int64, now time.Time) ([]int64
 	return ended, nil
 }
 
+// DeleteMachine removes a machine and, through the foreign keys, its sessions
+// with all they own. It returns the IDs of those sessions, ended ones included.
+func (s *Store) DeleteMachine(ctx context.Context, id int64) ([]int64, error) {
+	var ids []int64
+	err := s.transaction(ctx, func(tx *sql.Tx) error {
+		if _, err := machineByID(ctx, tx, id); err != nil {
+			return err
+		}
+		if err := query(ctx, tx, func(rows *sql.Rows) error {
+			var session int64
+			if err := rows.Scan(&session); err != nil {
+				return err
+			}
+			ids = append(ids, session)
+
+			return nil
+		}, "SELECT id FROM sessions WHERE machine_id = ? ORDER BY id", id); err != nil {
+			return err
+		}
+		_, err := tx.ExecContext(ctx, "DELETE FROM machines WHERE id = ?", id)
+
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+
+	return ids, nil
+}
+
 const machineColumns = `SELECT m.id, m.name, coalesce(m.key_prefix, ''), m.created_at, m.last_used_at, m.revoked_at,
 	m.client_version, (SELECT count(*) FROM sessions s WHERE s.machine_id = m.id AND s.state != 'ended'), m.key_hash
 	FROM machines m `

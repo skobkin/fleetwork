@@ -61,6 +61,7 @@ var routes = []struct {
 	{"POST /api/v1/machines", user, func(d Deps) http.Handler { return d.API }},
 	{"POST /api/v1/machines/{id}/key", user, func(d Deps) http.Handler { return d.API }},
 	{"DELETE /api/v1/machines/{id}/key", user, func(d Deps) http.Handler { return d.API }},
+	{"DELETE /api/v1/machines/{id}", user, func(d Deps) http.Handler { return d.API }},
 	{"GET /api/v1/ws", user, func(d Deps) http.Handler { return d.WS }},
 	{"GET /api/{$}", user, func(d Deps) http.Handler { return d.Docs }},
 	{"GET /api/v1/openapi.yaml", user, func(d Deps) http.Handler { return d.Docs }},

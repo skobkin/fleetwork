@@ -64,7 +64,7 @@ function useDetail(id: number): Loaded & { retry: () => void } {
           const gone = e instanceof ApiError && e.status === 404
           setResult((old) =>
             gone
-              ? { detail: null, error: 'This session no longer exists. The retention limit may have removed it.', gone }
+              ? { detail: null, error: 'This session no longer exists. It was deleted with its machine or after the retention time.', gone }
               : { detail: old.detail, error: e instanceof Error ? e.message : 'Loading failed.', gone }
           )
         }

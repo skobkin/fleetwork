@@ -108,7 +108,7 @@ func (a *App) assemble(ctx context.Context, cfg config.Config, clock func() time
 		Login:  auth.Login(),
 		Logout: auth.Logout(),
 		API: httpapi.NewAPI(httpapi.APIConfig{
-			Store: a.store, Notify: a.hub, Clock: clock, NewKey: machinekey.Generate,
+			Store: a.store, Notify: a.hub, Sessions: a.sessions, Clock: clock, NewKey: machinekey.Generate,
 			Version: buildinfo.Version, PublicURL: cfg.PublicURL, RetentionDays: cfg.RetentionDays,
 		}),
 		WS:       a.hub,
