@@ -143,3 +143,20 @@ func TestLateSessionEndAfterNewerEvents(t *testing.T) {
 		}
 	}
 }
+
+// A late end closes the session, but what it says about it is out of date, and
+// events between it and the newest one stay late.
+func TestLateSessionEndKeepsNewerFacts(t *testing.T) {
+	r := in(t, StateWorking)
+	r.apply(hookproto.EventPostToolUse, tool("Bash"), use("t1"))
+	newest := r.s.MainClientAt
+	r.apply(hookproto.EventSessionEnd, sentAt(newest.Add(-10*time.Millisecond)), func(e *hookproto.Event) {
+		e.Branch, e.Model = "old", "m0"
+	})
+	r.want(StateEnded)
+	if r.s.Branch != "main" || r.s.Model != "m1" || !r.s.MainClientAt.Equal(newest) {
+		t.Errorf("branch %q, model %q, client time %v, want %v", r.s.Branch, r.s.Model, r.s.MainClientAt, newest)
+	}
+	r.apply(hookproto.EventPostToolUse, tool("Read"), use("unseen"), sentAt(newest.Add(-5*time.Millisecond)))
+	r.want(StateEnded)
+}

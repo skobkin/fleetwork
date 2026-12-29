@@ -337,7 +337,8 @@ func (t *transition) apply(e hookproto.Event) (block string) {
 	if s.State == StateEnded {
 		s.State = StateIdle
 	}
-	if main {
+	// A late session end knows less than what has been applied since.
+	if main && (e.At.IsZero() || !e.At.Before(s.MainClientAt)) {
 		s.identify(e, t.unheard)
 	}
 
