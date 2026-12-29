@@ -2,7 +2,9 @@
 package frontend
 
 import (
+	"bytes"
 	"embed"
+	"html"
 	"io/fs"
 	"net/http"
 	"path"
@@ -20,21 +22,26 @@ var appFiles = map[string]bool{
 }
 
 // Handler serves the embedded files. Paths that are not files get index.html,
-// so that the application's own routes survive a reload.
-func Handler() http.Handler {
+// so that the application's own routes survive a reload. The page names the
+// server's version; the file names of its assets tell that much already.
+func Handler(version string) http.Handler {
 	files, err := fs.Sub(dist, "dist")
 	if err != nil {
 		panic(err) // The directory is embedded above.
 	}
 
-	return handler(files)
+	return handler(files, version)
 }
 
-func handler(files fs.FS) http.Handler {
+func handler(files fs.FS, version string) http.Handler {
 	index, err := fs.ReadFile(files, "index.html")
 	if err != nil {
 		panic(err)
 	}
+	// The interface compares this with what the API says, to notice that it is
+	// older than the server. The page is never cached without asking.
+	index = bytes.Replace(index, []byte("</head>"),
+		[]byte(`<meta name="fleetwork-version" content="`+html.EscapeString(version)+`">`+"\n</head>"), 1)
 
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		name := strings.TrimPrefix(path.Clean("/"+r.URL.Path), "/")

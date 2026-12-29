@@ -115,7 +115,7 @@ func (a *App) assemble(ctx context.Context, cfg config.Config, clock func() time
 		Hooks:    ingest.New(a.sessions),
 		MCP:      mcpserver.New(a.sessions),
 		Docs:     apidocs.Handler(),
-		Frontend: frontend.Handler(),
+		Frontend: frontend.Handler(buildinfo.Version),
 		Healthy:  a.health.check,
 		HTTPS:    strings.HasPrefix(cfg.PublicURL, "https://"),
 	}))

@@ -10,7 +10,7 @@ import { Machines } from './pages/Machines'
 import { Overview } from './pages/Overview'
 import { connectLive, useFleet } from './stores/fleet'
 import { usePrefs, type Theme } from './stores/prefs'
-import { useAuth } from './stores/session'
+import { pageVersion, useAuth } from './stores/session'
 
 function Page({ path }: { path: string }) {
   const session = /^\/sessions\/(\d+)$/.exec(path)
@@ -63,7 +63,7 @@ function ConnectionAnnouncement() {
  */
 function UpdateNotice() {
   const version = useAuth((s) => s.me?.version)
-  const loaded = useAuth((s) => s.pageVersion)
+  const loaded = pageVersion()
   const check = useAuth((s) => s.check)
   const snapshots = useFleet((s) => s.snapshots)
   // A reconnect may be to a server that has been updated.
@@ -75,7 +75,7 @@ function UpdateNotice() {
 
   return (
     <div role="status">
-      {version && version !== loaded && (
+      {loaded && version && version !== loaded && (
         <p class="warning update">
           <span>Fleetwork was updated to {version}.</span>
           <button type="button" onClick={() => location.reload()}>

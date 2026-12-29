@@ -40,11 +40,17 @@ beforeEach(() => {
   )
   FakeSocket.all = []
   vi.stubGlobal('WebSocket', FakeSocket)
-  useAuth.setState({ status: 'unknown', me: null, pageVersion: null })
+  useAuth.setState({ status: 'unknown', me: null })
+  served(me.version)
   useFleet.getState().reset()
   usePrefs.getState().set({ state: '', machine: '', project: '', harness: '', query: '', itemText: false, withPlan: false, group: 'none', quickRuns: true })
   visit('/')
 })
+
+/** Puts into the document what the server writes into the page it serves. */
+function served(version: string | null): void {
+  document.head.innerHTML = version === null ? '' : `<meta name="fleetwork-version" content="${version}">`
+}
 
 function visit(path: string): void {
   window.history.pushState(null, '', path)
@@ -801,6 +807,42 @@ describe('a new server version', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Reload' }))
     expect(reload).toHaveBeenCalledOnce()
     vi.unstubAllGlobals()
+  })
+
+  // The page may be older than its first request: restored by Back, or left on
+  // the login page while the server was updated.
+  it('is announced for an old page as soon as it asks', async () => {
+    served('v0.9.0')
+    await open('/')
+    expect(await screen.findByText('Fleetwork was updated to v1.0.0.')).toBeTruthy()
+  })
+
+  it('is announced after signing in on a page older than the server', async () => {
+    served('v0.9.0')
+    let signedIn = false
+    replies['GET /api/v1/me'] = () => (signedIn ? [200, me] : [401, {}])
+    replies['POST /api/v1/login'] = () => {
+      signedIn = true
+
+      return [204, null]
+    }
+    render(<App />)
+    fireEvent.input(await screen.findByLabelText('Password'), { target: { value: 'secret' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Sign in' }))
+    expect(await screen.findByText('Fleetwork was updated to v1.0.0.')).toBeTruthy()
+  })
+
+  it.each([
+    ['names no version, as under the development server', null],
+    ['names an empty version', '']
+  ])('is never announced by a page that %s', async (_, version) => {
+    served(version)
+    await open('/')
+    replies['GET /api/v1/me'] = () => [200, { ...me, version: 'v1.1.0' }]
+    await reconnect()
+    await waitFor(() => expect(asked()).toBe(2))
+    await act(() => new Promise((r) => setTimeout(r, 20)))
+    expect(notice()).toBeNull()
   })
 
   it('stays announced when the page changes', async () => {

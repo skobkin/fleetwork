@@ -34,7 +34,7 @@ func TestInstallableFilesAreServed(t *testing.T) {
 	for name := range types {
 		files[name] = &fstest.MapFile{Data: []byte("x")}
 	}
-	h := handler(files)
+	h := handler(files, "1.2.3")
 	for name, contentType := range types {
 		w := httptest.NewRecorder()
 		h.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/"+name, nil))
