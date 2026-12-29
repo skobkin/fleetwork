@@ -120,6 +120,42 @@ func TestInterruptEndsForegroundSubagents(t *testing.T) {
 	}
 }
 
+// A call cut off by the end of its turn may still report its own end, from a
+// hook that starts after the one that ended the turn. That is no new work.
+func TestCutOffCallDoesNotResumeWork(t *testing.T) {
+	for _, finish := range []string{
+		hookproto.EventPostToolUse, hookproto.EventPostToolUseFailure, hookproto.EventPermissionDenied,
+	} {
+		for _, end := range []string{hookproto.EventInterrupt, hookproto.EventStopFailure, hookproto.EventStop} {
+			r := in(t, StateWorking)
+			r.pre("Bash", "cut")
+			r.apply(end)
+			r.apply(finish, tool("Bash"), use("cut"))
+			if r.s.State != StateIdle || !r.s.TurnEnded {
+				t.Errorf("%s after %s: %s", finish, end, r.s.State)
+			}
+			// A call of a later turn is work again.
+			r.pre("Bash", "next")
+			r.want(StateWorking)
+		}
+
+		r := foreground(t, "Agent")
+		r.apply(hookproto.EventInterrupt)
+		r.apply(finish, agent("a1"), tool("Bash"), use("s1"))
+		r.apply(finish, tool("Agent"), use("call"))
+		if r.s.State != StateIdle || r.s.running() {
+			t.Errorf("%s of an interrupted sub-agent: %s %+v", finish, r.s.State, r.s.Subagents)
+		}
+	}
+
+	// A new prompt closes the calls too, but its turn goes on.
+	r := in(t, StateWorking)
+	r.pre("Bash", "cut")
+	r.apply(hookproto.EventUserPromptSubmit)
+	r.apply(hookproto.EventPostToolUseFailure, tool("Bash"), use("cut"))
+	r.want(StateWorking)
+}
+
 func TestParallelCallOfTheSameTool(t *testing.T) {
 	r := in(t, StateWorking)
 	r.pre("Bash", "quick")

@@ -111,7 +111,7 @@ type Session struct {
 	EndedAt      *time.Time
 
 	Tools         []ToolInFlight
-	FinishedTools []string // the newest tool IDs that finished
+	FinishedTools []string // the newest tool IDs that finished or were closed
 	// TurnEndClientAt is the client time of the last event that ended a turn.
 	// Tool starts older than it arrived too late to matter.
 	TurnEndClientAt time.Time
@@ -153,9 +153,11 @@ func ApplyEvent(s *Session, e hookproto.Event, now time.Time) (hookproto.Reply, 
 			s.ToolCalls++
 			s.CallsSincePlan++
 		}
+		ignored = s.wasCutOff(e)
 		s.finishTool(e.ToolUseID)
 		s.answer(e)
 	case hookproto.EventPermissionDenied:
+		ignored = s.wasCutOff(e)
 		s.finishTool(e.ToolUseID)
 		s.answer(e)
 	case hookproto.EventPreToolUse:
@@ -498,6 +500,22 @@ func (s *Session) startIsObsolete(e hookproto.Event) bool {
 	return s.subagentOver(e)
 }
 
+// wasCutOff reports whether a finished call is one that the end of its turn or
+// sub-agent had already closed. An interrupted call still reports its own end,
+// which is not a sign of new work. A session that has ended is left out: any
+// new event reopens it.
+func (s *Session) wasCutOff(e hookproto.Event) bool {
+	if s.State == StateEnded || !slices.Contains(s.FinishedTools, e.ToolUseID) {
+		return false
+	}
+	if e.AgentID == "" {
+		return s.TurnEnded
+	}
+	a := s.subagent(e.AgentID)
+
+	return a != nil && a.EndedAt != nil
+}
+
 // subagentOver reports whether an event was sent before its sub-agent ended.
 func (s *Session) subagentOver(e hookproto.Event) bool {
 	a := s.subagent(e.AgentID)
@@ -526,9 +544,13 @@ func (s *Session) finishTool(id string) {
 	}
 }
 
-// clearTools drops the tools of one agent; "" is the main agent.
+// clearTools closes the calls of one agent; "" is the main agent.
 func (s *Session) clearTools(agentID string) {
-	s.Tools = slices.DeleteFunc(s.Tools, func(t ToolInFlight) bool { return t.AgentID == agentID })
+	for _, t := range slices.Clone(s.Tools) {
+		if t.AgentID == agentID {
+			s.finishTool(t.ID)
+		}
+	}
 }
 
 // CurrentTool is the longest-running tool of the main agent, or else of a
