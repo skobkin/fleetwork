@@ -51,7 +51,7 @@ func run(ctx context.Context, args, environ []string, stdin io.Reader, stdout, s
 	case "serve":
 		return serve(ctx, environ, stderr)
 	case "hash-password":
-		return hashPassword(stdin, stdout, stderr)
+		return hashPassword(ctx, stdin, stdout, stderr)
 	case "keys":
 		return keys(ctx, args[1:], environ, stdout)
 	default:
@@ -63,8 +63,8 @@ func run(ctx context.Context, args, environ []string, stdin io.Reader, stdout, s
 // limits still allow, about 28,800 a day.
 const minPasswordLength = 12
 
-func hashPassword(stdin io.Reader, stdout, stderr io.Writer) error {
-	pw, err := readPassword(stdin, stderr)
+func hashPassword(ctx context.Context, stdin io.Reader, stdout, stderr io.Writer) error {
+	pw, err := readPassword(ctx, stdin, stderr)
 	if err != nil {
 		return err
 	}
@@ -82,16 +82,9 @@ func hashPassword(stdin io.Reader, stdout, stderr io.Writer) error {
 }
 
 // readPassword prompts without echo on a terminal and reads one line otherwise.
-func readPassword(stdin io.Reader, stderr io.Writer) (string, error) {
+func readPassword(ctx context.Context, stdin io.Reader, stderr io.Writer) (string, error) {
 	if f, ok := stdin.(*os.File); ok && term.IsTerminal(int(f.Fd())) { //nolint:gosec // A descriptor fits an int.
-		_, _ = fmt.Fprint(stderr, "Password: ")
-		pw, err := term.ReadPassword(int(f.Fd())) //nolint:gosec // As above.
-		_, _ = fmt.Fprintln(stderr)
-		if err != nil {
-			return "", fmt.Errorf("read password: %w", err)
-		}
-
-		return string(pw), nil
+		return promptPassword(ctx, int(f.Fd()), stderr) //nolint:gosec // As above.
 	}
 	line, err := bufio.NewReader(stdin).ReadString('\n')
 	if err != nil && !errors.Is(err, io.EOF) {
@@ -99,6 +92,39 @@ func readPassword(stdin io.Reader, stderr io.Writer) (string, error) {
 	}
 
 	return strings.TrimRight(line, "\r\n"), nil
+}
+
+// promptPassword gives up when ctx ends, which a signal causes: the read does
+// not notice, and the terminal would be left without echo.
+func promptPassword(ctx context.Context, fd int, stderr io.Writer) (string, error) {
+	before, err := term.GetState(fd)
+	if err != nil {
+		return "", fmt.Errorf("read password: %w", err)
+	}
+	type answer struct {
+		password []byte
+		err      error
+	}
+	read := make(chan answer, 1)
+	_, _ = fmt.Fprint(stderr, "Password: ")
+	go func() {
+		pw, err := term.ReadPassword(fd)
+		read <- answer{pw, err}
+	}()
+	select {
+	case a := <-read:
+		_, _ = fmt.Fprintln(stderr)
+		if a.err != nil {
+			return "", fmt.Errorf("read password: %w", a.err)
+		}
+
+		return string(a.password), nil
+	case <-ctx.Done():
+		_ = term.Restore(fd, before)
+		_, _ = fmt.Fprintln(stderr)
+
+		return "", errors.New("interrupted")
+	}
 }
 
 func serve(ctx context.Context, environ []string, stderr io.Writer) error {
