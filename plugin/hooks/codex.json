@@ -5,7 +5,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "exec sh -c 'exec 2>/dev/null; trap \"exit 0\" EXIT; c=$(command -v fleetwork-client || echo \"$HOME/.local/bin/fleetwork-client\"); [ -x \"$c\" ] && \"$c\" hook codex; exit 0'",
+            "command": "exec sh -c 'exec 2>/dev/null; trap \"exit 0\" EXIT; set -f; IFS=:; c=\"$HOME/.local/bin/fleetwork-client\"; for d in $PATH; do case $d in /*) if [ -f \"$d/fleetwork-client\" ] && [ -x \"$d/fleetwork-client\" ]; then c=\"$d/fleetwork-client\"; break; fi ;; esac; done; [ -x \"$c\" ] && \"$c\" hook codex; exit 0'",
             "timeout": 5
           }
         ]
@@ -16,7 +16,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "exec sh -c 'exec 2>/dev/null; trap \"exit 0\" EXIT; c=$(command -v fleetwork-client || echo \"$HOME/.local/bin/fleetwork-client\"); [ -x \"$c\" ] && \"$c\" hook codex; exit 0'",
+            "command": "exec sh -c 'exec 2>/dev/null; trap \"exit 0\" EXIT; set -f; IFS=:; c=\"$HOME/.local/bin/fleetwork-client\"; for d in $PATH; do case $d in /*) if [ -f \"$d/fleetwork-client\" ] && [ -x \"$d/fleetwork-client\" ]; then c=\"$d/fleetwork-client\"; break; fi ;; esac; done; [ -x \"$c\" ] && \"$c\" hook codex; exit 0'",
             "timeout": 5
           }
         ]
@@ -28,7 +28,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "exec sh -c 'exec 2>/dev/null; trap \"exit 0\" EXIT; c=$(command -v fleetwork-client || echo \"$HOME/.local/bin/fleetwork-client\"); [ -x \"$c\" ] && \"$c\" hook codex plan; exit 0'",
+            "command": "exec sh -c 'exec 2>/dev/null; trap \"exit 0\" EXIT; set -f; IFS=:; c=\"$HOME/.local/bin/fleetwork-client\"; for d in $PATH; do case $d in /*) if [ -f \"$d/fleetwork-client\" ] && [ -x \"$d/fleetwork-client\" ]; then c=\"$d/fleetwork-client\"; break; fi ;; esac; done; [ -x \"$c\" ] && \"$c\" hook codex plan; exit 0'",
             "timeout": 5
           }
         ]
@@ -37,7 +37,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "exec sh -c 'exec 2>/dev/null; trap \"exit 0\" EXIT; c=$(command -v fleetwork-client || echo \"$HOME/.local/bin/fleetwork-client\"); [ -x \"$c\" ] && \"$c\" hook codex; exit 0'",
+            "command": "exec sh -c 'exec 2>/dev/null; trap \"exit 0\" EXIT; set -f; IFS=:; c=\"$HOME/.local/bin/fleetwork-client\"; for d in $PATH; do case $d in /*) if [ -f \"$d/fleetwork-client\" ] && [ -x \"$d/fleetwork-client\" ]; then c=\"$d/fleetwork-client\"; break; fi ;; esac; done; [ -x \"$c\" ] && \"$c\" hook codex; exit 0'",
             "timeout": 5,
             "async": true
           }
@@ -49,7 +49,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "exec sh -c 'exec 2>/dev/null; trap \"exit 0\" EXIT; c=$(command -v fleetwork-client || echo \"$HOME/.local/bin/fleetwork-client\"); [ -x \"$c\" ] && \"$c\" hook codex; exit 0'",
+            "command": "exec sh -c 'exec 2>/dev/null; trap \"exit 0\" EXIT; set -f; IFS=:; c=\"$HOME/.local/bin/fleetwork-client\"; for d in $PATH; do case $d in /*) if [ -f \"$d/fleetwork-client\" ] && [ -x \"$d/fleetwork-client\" ]; then c=\"$d/fleetwork-client\"; break; fi ;; esac; done; [ -x \"$c\" ] && \"$c\" hook codex; exit 0'",
             "timeout": 5
           }
         ]
@@ -60,7 +60,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "exec sh -c 'exec 2>/dev/null; trap \"exit 0\" EXIT; c=$(command -v fleetwork-client || echo \"$HOME/.local/bin/fleetwork-client\"); [ -x \"$c\" ] && \"$c\" hook codex; exit 0'",
+            "command": "exec sh -c 'exec 2>/dev/null; trap \"exit 0\" EXIT; set -f; IFS=:; c=\"$HOME/.local/bin/fleetwork-client\"; for d in $PATH; do case $d in /*) if [ -f \"$d/fleetwork-client\" ] && [ -x \"$d/fleetwork-client\" ]; then c=\"$d/fleetwork-client\"; break; fi ;; esac; done; [ -x \"$c\" ] && \"$c\" hook codex; exit 0'",
             "timeout": 5
           }
         ]
@@ -71,7 +71,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "exec sh -c 'exec 2>/dev/null; trap \"exit 0\" EXIT; c=$(command -v fleetwork-client || echo \"$HOME/.local/bin/fleetwork-client\"); [ -x \"$c\" ] && \"$c\" hook codex; exit 0'",
+            "command": "exec sh -c 'exec 2>/dev/null; trap \"exit 0\" EXIT; set -f; IFS=:; c=\"$HOME/.local/bin/fleetwork-client\"; for d in $PATH; do case $d in /*) if [ -f \"$d/fleetwork-client\" ] && [ -x \"$d/fleetwork-client\" ]; then c=\"$d/fleetwork-client\"; break; fi ;; esac; done; [ -x \"$c\" ] && \"$c\" hook codex; exit 0'",
             "timeout": 5
           }
         ]
@@ -82,7 +82,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "exec sh -c 'exec 2>/dev/null; trap \"exit 0\" EXIT; c=$(command -v fleetwork-client || echo \"$HOME/.local/bin/fleetwork-client\"); [ -x \"$c\" ] && \"$c\" hook codex; exit 0'",
+            "command": "exec sh -c 'exec 2>/dev/null; trap \"exit 0\" EXIT; set -f; IFS=:; c=\"$HOME/.local/bin/fleetwork-client\"; for d in $PATH; do case $d in /*) if [ -f \"$d/fleetwork-client\" ] && [ -x \"$d/fleetwork-client\" ]; then c=\"$d/fleetwork-client\"; break; fi ;; esac; done; [ -x \"$c\" ] && \"$c\" hook codex; exit 0'",
             "timeout": 5
           }
         ]
@@ -93,7 +93,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "exec sh -c 'exec 2>/dev/null; trap \"exit 0\" EXIT; c=$(command -v fleetwork-client || echo \"$HOME/.local/bin/fleetwork-client\"); [ -x \"$c\" ] && \"$c\" hook codex; exit 0'",
+            "command": "exec sh -c 'exec 2>/dev/null; trap \"exit 0\" EXIT; set -f; IFS=:; c=\"$HOME/.local/bin/fleetwork-client\"; for d in $PATH; do case $d in /*) if [ -f \"$d/fleetwork-client\" ] && [ -x \"$d/fleetwork-client\" ]; then c=\"$d/fleetwork-client\"; break; fi ;; esac; done; [ -x \"$c\" ] && \"$c\" hook codex; exit 0'",
             "timeout": 5
           }
         ]
@@ -104,7 +104,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "exec sh -c 'exec 2>/dev/null; trap \"exit 0\" EXIT; c=$(command -v fleetwork-client || echo \"$HOME/.local/bin/fleetwork-client\"); [ -x \"$c\" ] && \"$c\" hook codex; exit 0'",
+            "command": "exec sh -c 'exec 2>/dev/null; trap \"exit 0\" EXIT; set -f; IFS=:; c=\"$HOME/.local/bin/fleetwork-client\"; for d in $PATH; do case $d in /*) if [ -f \"$d/fleetwork-client\" ] && [ -x \"$d/fleetwork-client\" ]; then c=\"$d/fleetwork-client\"; break; fi ;; esac; done; [ -x \"$c\" ] && \"$c\" hook codex; exit 0'",
             "timeout": 3
           }
         ]
@@ -115,7 +115,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "exec sh -c 'exec 2>/dev/null; trap \"exit 0\" EXIT; c=$(command -v fleetwork-client || echo \"$HOME/.local/bin/fleetwork-client\"); [ -x \"$c\" ] && \"$c\" hook codex; exit 0'",
+            "command": "exec sh -c 'exec 2>/dev/null; trap \"exit 0\" EXIT; set -f; IFS=:; c=\"$HOME/.local/bin/fleetwork-client\"; for d in $PATH; do case $d in /*) if [ -f \"$d/fleetwork-client\" ] && [ -x \"$d/fleetwork-client\" ]; then c=\"$d/fleetwork-client\"; break; fi ;; esac; done; [ -x \"$c\" ] && \"$c\" hook codex; exit 0'",
             "timeout": 3
           }
         ]

@@ -40,7 +40,9 @@ func readJSON(t *testing.T, path string, v any) {
 
 func command(harness, extra string) string {
 	return `exec sh -c 'exec 2>/dev/null; trap "exit 0" EXIT; ` +
-		`c=$(command -v fleetwork-client || echo "$HOME/.local/bin/fleetwork-client"); ` +
+		`set -f; IFS=:; c="$HOME/.local/bin/fleetwork-client"; for d in $PATH; do ` +
+		`case $d in /*) if [ -f "$d/fleetwork-client" ] && [ -x "$d/fleetwork-client" ]; then ` +
+		`c="$d/fleetwork-client"; break; fi ;; esac; done; ` +
 		`[ -x "$c" ] && "$c" hook ` + harness + extra + `; exit 0'`
 }
 
@@ -186,6 +188,62 @@ func TestHookCommandSurvivesACrashingClient(t *testing.T) {
 			cmd.Stdout, cmd.Stderr = &stdout, &stderr
 			if err := cmd.Run(); err != nil || stdout.Len() != 0 || stderr.Len() != 0 {
 				t.Errorf("%v, stdout %q, stderr %q", err, stdout.String(), stderr.String())
+			}
+		})
+	}
+}
+
+// The harness's shell and the sh it starts may be any of these.
+var shells = map[string]string{"dash": "dash", "bash": "bash", "busybox": "busybox"}
+
+// A relative PATH entry would run a file of the repository the agent works in.
+func TestHookCommandRunsOnlyAbsoluteClients(t *testing.T) {
+	for shell := range shells {
+		t.Run(shell, func(t *testing.T) {
+			binary, err := exec.LookPath(shells[shell])
+			if err != nil {
+				t.Skip("not installed")
+			}
+			home, repo, tools := t.TempDir(), t.TempDir(), t.TempDir()
+			// "sh" and the outer shell are both the one under test.
+			if err := os.Symlink(binary, filepath.Join(tools, "sh")); err != nil {
+				t.Fatal(err)
+			}
+			client := func(path, says string) {
+				write(t, path, "#!/bin/sh\necho "+says+"\n")
+				if err := os.Chmod(path, 0o700); err != nil {
+					t.Fatal(err)
+				}
+			}
+			client(filepath.Join(repo, "bin", "fleetwork-client"), "planted")
+			client(filepath.Join(repo, "fleetwork-client"), "planted")
+			run := func(path string) string {
+				cmd := exec.Command(filepath.Join(tools, "sh"), "-c", command("claude", ""))
+				cmd.Dir = repo
+				cmd.Env = []string{"HOME=" + home, "PATH=" + path}
+				out, err := cmd.CombinedOutput()
+				if err != nil {
+					t.Errorf("PATH=%s: %v %q", path, err, out)
+				}
+
+				return string(out)
+			}
+			relative := []string{"bin:" + tools, ".:" + tools, ":" + tools, tools + ":", "./bin:" + tools}
+			for _, path := range relative {
+				if out := run(path); out != "" {
+					t.Errorf("PATH=%s without an installed client: %q", path, out)
+				}
+			}
+			client(filepath.Join(home, ".local", "bin", "fleetwork-client"), "installed")
+			for _, path := range append(relative, tools) {
+				if out := run(path); out != "installed\n" {
+					t.Errorf("PATH=%s: %q", path, out)
+				}
+			}
+			onPath := t.TempDir()
+			client(filepath.Join(onPath, "fleetwork-client"), "on-path")
+			if out := run(onPath + ":" + tools); out != "on-path\n" {
+				t.Errorf("absolute PATH entry: %q", out)
 			}
 		})
 	}
