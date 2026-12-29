@@ -26,5 +26,10 @@ export default tseslint.config(
       '@typescript-eslint/consistent-type-imports': ['error', { fixStyle: 'separate-type-imports' }],
       '@typescript-eslint/switch-exhaustiveness-check': 'error'
     }
+  },
+  {
+    // Stubs stand in for functions that return promises.
+    files: ['src/**/*.test.{ts,tsx}'],
+    rules: { '@typescript-eslint/require-await': 'off' }
   }
 )

@@ -9,6 +9,10 @@ const backend = process.env.FLEETWORK_BACKEND ?? 'http://localhost:8080'
 
 export default defineConfig({
   plugins: [preact()],
+  resolve: {
+    // zustand's React binding runs on Preact.
+    alias: { react: 'preact/compat', 'react-dom': 'preact/compat' }
+  },
   server: {
     proxy: {
       '/api': { target: backend, ws: true }
@@ -24,6 +28,7 @@ export default defineConfig({
   },
   test: {
     environment: 'jsdom',
+    server: { deps: { inline: ['zustand'] } },
     setupFiles: './src/test/setup.ts'
   }
 })
