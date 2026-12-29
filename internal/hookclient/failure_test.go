@@ -130,6 +130,7 @@ func TestPauseAfterFailure(t *testing.T) {
 		{"hook_event_name": "PreToolUse"},
 		{"hook_event_name": "PostToolUse"},
 		{"hook_event_name": "PostToolUseFailure"},
+		{"hook_event_name": "PostToolUse", "tool_name": "Agent", "tool_response": map[string]any{"agentId": "a1", "status": "async_launched"}},
 	}
 	always := []map[string]any{
 		{"hook_event_name": "Stop"},
@@ -137,6 +138,8 @@ func TestPauseAfterFailure(t *testing.T) {
 		{"hook_event_name": "UserPromptSubmit"},
 		{"hook_event_name": "PreToolUse", "tool_name": "AskUserQuestion"},
 		{"hook_event_name": "PostToolUse", "tool_name": "mcp__fleetwork__plan_update"},
+		{"hook_event_name": "PostToolUse", "tool_name": "SubagentHandback", "agent_id": "a1"},
+		{"hook_event_name": "PostToolUse", "tool_name": "Agent", "tool_response": map[string]any{"agentId": "a1", "status": "completed"}},
 	}
 	fail := func() {
 		srv.answer(500, "{}")

@@ -125,7 +125,11 @@ func fromRepository(source string) bool {
 func routine(e hookproto.Event) bool {
 	switch e.Event {
 	case hookproto.EventPreToolUse, hookproto.EventPostToolUse, hookproto.EventPostToolUseFailure:
-		return !isPlanTool(e.Tool) && e.Tool != hookproto.ToolAskUserQuestion
+		// A handback, or a call that saw its agent finish, ends a sub-agent.
+		ends := e.Event == hookproto.EventPostToolUse &&
+			(e.Tool == hookproto.ToolSubagentHandback || e.SpawnedAgent != "" && !e.SpawnedBackground)
+
+		return !ends && !isPlanTool(e.Tool) && e.Tool != hookproto.ToolAskUserQuestion
 	default:
 		return false
 	}
