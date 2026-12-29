@@ -28,6 +28,8 @@ const useOpen = create<{ open: Open | null }>()(() => ({ open: null }))
 let closing: ReturnType<typeof setTimeout> | undefined
 /** How far the open list is scrolled. */
 let scrolled = 0
+/** The session whose card was just removed with the focus in its progress. */
+let held: number | undefined
 
 function stay(): void {
   clearTimeout(closing)
@@ -189,10 +191,11 @@ function Progress({ session: s, now }: { session: Summary; now: number }) {
   }
 
   useLayoutEffect(() => {
+    const own = wrapper.current
     count(id, 1)
-    // A card drawn anew has lost the focus that holds its list open.
+    // A card drawn anew has lost the focus, which may be what holds its list open.
     const kept = useOpen.getState().open
-    if (kept?.id === id && kept.by === 'focus' && document.activeElement === document.body) {
+    if (held === id && kept?.id === id && kept.as === 'popup' && document.activeElement === document.body) {
       returning.current = true
       button.current?.focus({ preventScroll: true })
       returning.current = false
@@ -201,7 +204,11 @@ function Progress({ session: s, now }: { session: Summary; now: number }) {
     return () => {
       clearTimeout(timer.current)
       count(id, -1)
+      if (own?.contains(document.activeElement)) {
+        held = id
+      }
       queueMicrotask(() => {
+        held = undefined
         const last = useOpen.getState().open
         if (!mounted.get(id) && last?.id === id) {
           closeTasks()
@@ -348,7 +355,17 @@ function Progress({ session: s, now }: { session: Summary; now: number }) {
     }
   }
   const blur = (e: FocusEvent): void => {
-    if (open && !open.pinned && !wrapper.current?.contains(e.relatedTarget as Node | null)) {
+    // Chromium also tells it of an element that is being removed. If its card
+    // is drawn anew elsewhere, the list stays open.
+    if (!wrapper.current) {
+      return
+    }
+    // A window that loses the focus gives it back to the same element, which
+    // must still be there.
+    if (document.activeElement === e.currentTarget) {
+      return
+    }
+    if (open && !open.pinned && !wrapper.current.contains(e.relatedTarget as Node | null)) {
       hide()
     }
   }

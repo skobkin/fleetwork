@@ -246,6 +246,39 @@ describe('TaskPopover', () => {
     expect(popup()).toBeNull()
   })
 
+  it.each(['focus', 'press'])('keeps a popup opened by %s, and its focus, where a removal tells of the lost focus', async (by) => {
+    // As Chromium does; jsdom says nothing.
+    vi.spyOn(Element.prototype, 'remove').mockImplementation(function (this: Element) {
+      const focused = document.activeElement
+      if (focused instanceof HTMLElement && this.contains(focused)) {
+        focused.blur()
+      }
+      this.parentNode?.removeChild(this)
+    })
+    const remount = movable()
+    keyboardFocus(button())
+    if (by === 'press') {
+      fireEvent.click(button())
+    }
+    remount()
+    await wait(0)
+    expect(popup()).not.toBeNull()
+    expect(document.activeElement).toBe(button())
+  })
+
+  it('keeps a list that is read by keyboard while another window has the focus', () => {
+    show()
+    keyboardFocus(button())
+    const scroller = popup()!.querySelector<HTMLElement>('.tasks-scroll')!
+    void act(() => scroller.focus())
+    // The window's loss: the element stays the focused one.
+    void act(() => void scroller.dispatchEvent(new FocusEvent('focusout', { bubbles: true })))
+    expect(document.activeElement).toBe(scroller)
+    expect(popup()).not.toBeNull()
+    void act(() => scroller.blur())
+    expect(popup()).toBeNull()
+  })
+
   it('leaves a pinned popup and one opened by focus to the pointer', async () => {
     show()
     keyboardFocus(button())
