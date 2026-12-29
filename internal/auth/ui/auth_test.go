@@ -302,6 +302,31 @@ func TestLimitPerAddress(t *testing.T) {
 	}
 }
 
+// A stolen device cookie must not be able to lock its browser out: the same
+// password works without the cookie.
+func TestSpentDeviceIsTreatedAsUnknown(t *testing.T) {
+	c := newClock()
+	a := newAuth(t, newStore(t), config(t), c)
+	d := deviceCookie(t, login{password: password}.do(a))
+	for range 5 {
+		login{password: "nope", addr: "203.0.113.1"}.do(a, d)
+	}
+	w := login{password: password}.do(a, d)
+	if w.Code != 204 || deviceCookie(t, w).Value != d.Value {
+		t.Fatalf("spent device: %d", w.Code)
+	}
+	// The address's limit applies now.
+	for range 5 {
+		if w := (login{password: "nope"}).do(a, d); w.Code != 401 {
+			t.Fatalf("%d", w.Code)
+		}
+	}
+	c.Add(time.Minute)
+	if w := (login{password: password}).do(a, d); w.Code != 429 || w.Header().Get("Retry-After") != "840" {
+		t.Errorf("both spent: %d %q", w.Code, w.Header().Get("Retry-After"))
+	}
+}
+
 // fill uses up the overall limit of unknown devices, one address each.
 func fill(t *testing.T, a *ui.Auth, n int) {
 	t.Helper()
@@ -496,7 +521,9 @@ func TestParallelLogins(t *testing.T) {
 	}{
 		"one address": {100, 5, false, func(int) string { return "192.0.2.1" }},
 		"overall":     {400, 300, false, addr},
-		"one device":  {100, 5, true, addr},
+		"one device":  {400, 305, true, addr},
+		// Its own five, then the five of the address.
+		"one device and address": {100, 10, true, func(int) string { return "192.0.2.1" }},
 	} {
 		t.Run(name, func(t *testing.T) {
 			a := newAuth(t, newStore(t), config(t), newClock())
@@ -541,8 +568,20 @@ func waitFor(t *testing.T, what func() bool) {
 }
 
 func TestKnownDevicesGoFirst(t *testing.T) {
+	t.Run("known", func(t *testing.T) { testSlotOrder(t, false, []string{"known", "first", "second"}) })
+	// A spent device queues like any other.
+	t.Run("spent", func(t *testing.T) { testSlotOrder(t, true, []string{"first", "second", "known"}) })
+}
+
+func testSlotOrder(t *testing.T, spent bool, want []string) {
+	t.Helper()
 	a := newAuth(t, newStore(t), config(t), newClock())
 	d := deviceCookie(t, login{password: password}.do(a))
+	if spent {
+		for range 5 {
+			login{password: "nope", addr: "203.0.113.1"}.do(a, d)
+		}
+	}
 	order := make(chan string, 8)
 	release := make(chan struct{})
 	ui.SetVerify(a, func(pw string) bool {
@@ -570,7 +609,7 @@ func TestKnownDevicesGoFirst(t *testing.T) {
 	}
 	close(release)
 	wg.Wait()
-	if got := []string{<-order, <-order, <-order}; !slices.Equal(got, []string{"known", "first", "second"}) {
+	if got := []string{<-order, <-order, <-order}; !slices.Equal(got, want) {
 		t.Errorf("%v", got)
 	}
 }

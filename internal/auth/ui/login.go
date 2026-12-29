@@ -65,6 +65,29 @@ func (a *Auth) checkProxy(r *http.Request) {
 	}
 }
 
+// admit counts the attempt against the device, or else, also when the device's
+// own limit is used up, against the address like any unknown device's: a
+// stolen device cookie must not be able to lock its browser out.
+func (a *Auth) admit(device [32]byte, address netip.Prefix) (origin, *attempt, time.Duration) {
+	now := a.clock()
+	var deviceWait time.Duration
+	if from := (origin{device: device}); from.known() {
+		admitted, wait := a.limits.admit(from, now)
+		if admitted != nil {
+			return from, admitted, 0
+		}
+		deviceWait = wait
+	}
+	from := origin{address: address}
+	admitted, wait := a.limits.admit(from, now)
+	// Whichever frees first lets the client in again.
+	if admitted == nil && deviceWait > 0 {
+		wait = min(wait, deviceWait)
+	}
+
+	return from, admitted, wait
+}
+
 // Login is POST /api/v1/login.
 func (a *Auth) Login() http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -88,11 +111,7 @@ func (a *Auth) Login() http.Handler {
 
 			return
 		}
-		from := origin{device: device}
-		if !from.known() {
-			from.address = addressKey(client)
-		}
-		admitted, wait := a.limits.admit(from, a.clock())
+		from, admitted, wait := a.admit(device, addressKey(client))
 		if admitted == nil {
 			retryAfter(w, wait)
 			httpapi.WriteProblem(w, http.StatusTooManyRequests, "too many failed logins")
