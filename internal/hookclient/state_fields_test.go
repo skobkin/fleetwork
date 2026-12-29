@@ -102,6 +102,23 @@ func TestBackgroundAgents(t *testing.T) {
 			t.Errorf("%s: %+v", name, got)
 		}
 	}
+	// A task that may run agents of its own, which are not named, makes the list
+	// incomplete until it is over. It still counts as a task.
+	for _, kind := range []string{"workflow", "teammate", "something new", ""} {
+		tasks := []any{task("a1", "subagent", "running"), task("t1", kind, "running")}
+		if got := built(t, stop(tasks)); got.Listed || len(got.Agents) != 0 || got.Tasks != 2 {
+			t.Errorf("%q: %+v", kind, got)
+		}
+		tasks[1] = task("t1", kind, "completed")
+		if got := built(t, stop(tasks)); !got.Listed || !slices.Equal(got.Agents, []string{"a1"}) {
+			t.Errorf("%q, over: %+v", kind, got)
+		}
+	}
+	for _, kind := range []string{"shell", "monitor", "cloud session", "MCP task"} {
+		if got := built(t, stop([]any{task("t1", kind, "running")})); !got.Listed || got.Tasks != 1 {
+			t.Errorf("%q: %+v", kind, got)
+		}
+	}
 	// Only a status that is plainly over leaves an agent out: the server ends
 	// those, and drops their questions.
 	entries := []any{

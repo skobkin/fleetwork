@@ -95,7 +95,8 @@ func isReport(prompt string) bool {
 
 // runningAgents lists the IDs of the sub-agents among the background tasks that
 // are not over. It is all or nothing: the server ends the agents a list leaves
-// out.
+// out, so a task that may run agents of its own, which are not named, makes the
+// list incomplete.
 func runningAgents(raw json.RawMessage) ([]string, bool) {
 	var tasks []task
 	// A null would decode into an empty list.
@@ -104,7 +105,14 @@ func runningAgents(raw json.RawMessage) ([]string, bool) {
 	}
 	var ids []string
 	for _, t := range tasks {
-		if !t.agent() || !t.running() {
+		if t.over() {
+			continue
+		}
+		if !t.agent() {
+			if t.mayRunAgents() {
+				return nil, false
+			}
+
 			continue
 		}
 		var id string
@@ -142,23 +150,43 @@ type task struct {
 	Status string          `json:"status"`
 }
 
-func (t task) agent() bool {
+// kind is the task's type, empty if it can't be read.
+func (t task) kind() string {
 	var kind string
+	if json.Unmarshal(t.Type, &kind) != nil {
+		return ""
+	}
 
-	return json.Unmarshal(t.Type, &kind) == nil && kind == "subagent"
+	return kind
+}
+
+func (t task) agent() bool { return t.kind() == "subagent" }
+
+// mayRunAgents reports whether a task other than a sub-agent may have agents
+// that send events: a workflow, a teammate or a type not known here.
+func (t task) mayRunAgents() bool {
+	switch t.kind() {
+	case "shell", "monitor", "cloud session", "MCP task":
+		return false
+	default:
+		return true
+	}
+}
+
+// over reports whether a task's status plainly says that it ended.
+func (t task) over() bool {
+	switch t.Status {
+	case "completed", "failed", "killed", "stopped", "cancelled":
+		return true
+	default:
+		return false
+	}
 }
 
 // running reports whether a task goes on. A sub-agent does unless its status
 // is plainly over: it may be waiting for the user under another one.
 func (t task) running() bool {
-	switch t.Status {
-	case "", "running":
-		return true
-	case "completed", "failed", "killed", "stopped", "cancelled":
-		return false
-	default:
-		return t.agent()
-	}
+	return t.Status == "" || t.Status == "running" || t.agent() && !t.over()
 }
 
 // running counts the background tasks that go on, the agents among them as
