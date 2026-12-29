@@ -185,7 +185,7 @@ func TestEventTable(t *testing.T) {
 			r.apply(row.event, row.opts...)
 			if want == keep {
 				want = from
-				// An ended session is reopened by any new event but an unknown SubagentStop.
+				// An ended session is reopened by any new event but a SubagentStop.
 				if from == StateEnded && row.event != hookproto.EventSubagentStop {
 					want = StateIdle
 				}
@@ -650,4 +650,21 @@ func TestEventWithoutAProject(t *testing.T) {
 	if r.s.Project != "web" {
 		t.Errorf("project of a new session: %q", r.s.Project)
 	}
+}
+
+// The hooks of a closing session run side by side, so a sub-agent's end may
+// carry a later time than the session's. It says nothing about the session.
+func TestSubagentStopDoesNotReopen(t *testing.T) {
+	r := in(t, StateWorking)
+	r.apply(hookproto.EventSubagentStart, agent("a1"))
+	r.apply(hookproto.EventSessionEnd)
+	r.wait(time.Second)
+	r.apply(hookproto.EventSubagentStop, agent("a1"))
+	r.want(StateEnded)
+	if r.s.EndedAt == nil || r.s.Subagents[0].EndedAt == nil {
+		t.Errorf("ended at %v, sub-agents %+v", r.s.EndedAt, r.s.Subagents)
+	}
+
+	r.apply(hookproto.EventPostToolUse, tool("Bash"), agent("a1"))
+	r.want(StateWorking)
 }

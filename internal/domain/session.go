@@ -300,11 +300,12 @@ func (t *transition) commit(source string) []Change {
 func (t *transition) apply(e hookproto.Event) (block string) {
 	s := t.s
 	main := e.AgentID == ""
-	// An unknown SubagentStop (compaction sends one) is only activity.
-	if e.Event == hookproto.EventSubagentStop && s.subagent(e.AgentID) == nil {
+	// An unknown SubagentStop (compaction sends one) is only activity. One after
+	// the end of the session is part of its closing.
+	if e.Event == hookproto.EventSubagentStop && (s.State == StateEnded || s.subagent(e.AgentID) == nil) {
 		return ""
 	}
-	// Any new event reopens an ended session.
+	// Any other new event reopens an ended session.
 	if s.State == StateEnded {
 		s.State = StateIdle
 	}
