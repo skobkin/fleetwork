@@ -1,6 +1,10 @@
 package ui
 
-import "time"
+import (
+	"context"
+	"crypto/sha256"
+	"time"
+)
 
 // SessionKey is the context key of the session of a request.
 type SessionKey = sessionKey
@@ -33,4 +37,10 @@ func Open(a *Auth) int {
 	}
 
 	return n
+}
+
+// CreateSession signs in a token without a login.
+func CreateSession(a *Auth, token string) error {
+	return a.store.CreateUISession(context.Background(), sha256.Sum256([]byte(token)),
+		a.cfg.PasswordHash.Fingerprint(), a.clock())
 }

@@ -7,7 +7,9 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/netip"
+	"runtime/debug"
 	"strings"
 	"sync"
 	"time"
@@ -195,6 +197,7 @@ func (a *Auth) watch(hash [32]byte) <-chan struct{} {
 
 // follow checks a watched session until it ends.
 func (a *Auth) follow(hash [32]byte, done chan struct{}) {
+	defer a.recoverFollow(hash, done)
 	for {
 		a.mu.Lock()
 		after := a.after
@@ -204,26 +207,45 @@ func (a *Auth) follow(hash [32]byte, done chan struct{}) {
 			return
 		case <-after(watchInterval):
 		}
-		ctx, cancel := context.WithTimeout(context.Background(), storeTimeout)
-		a.mu.Lock()
-		open := a.open[hash] > 0
-		a.mu.Unlock()
-		var err error
-		if open {
-			err = a.use(ctx, hash)
-		} else {
-			_, err = a.lookup(ctx, hash)
-		}
-		cancel()
-		if err != nil {
-			a.mu.Lock()
-			defer a.mu.Unlock()
-			if a.watchers[hash] == done {
-				a.release(hash)
-			}
+		if a.recheck(hash) != nil {
+			a.releaseWatcher(hash, done)
 
 			return
 		}
+	}
+}
+
+// recheck looks the session up again; an open connection counts as use.
+func (a *Auth) recheck(hash [32]byte) error {
+	ctx, cancel := context.WithTimeout(context.Background(), storeTimeout)
+	defer cancel()
+	a.mu.Lock()
+	open := a.open[hash] > 0
+	a.mu.Unlock()
+	if open {
+		return a.use(ctx, hash)
+	}
+	_, err := a.lookup(ctx, hash)
+
+	return err
+}
+
+// recoverFollow keeps a panic from ending the server. The session cannot be
+// checked any more, so its connections are closed. The panic's value is left
+// out of the log, as it may quote what a user sent.
+func (a *Auth) recoverFollow(hash [32]byte, done chan struct{}) {
+	if p := recover(); p != nil {
+		slog.Error("watching a UI session panicked", "type", fmt.Sprintf("%T", p), "stack", string(debug.Stack()))
+		a.releaseWatcher(hash, done)
+	}
+}
+
+// releaseWatcher releases the watcher that done belongs to, if it still stands.
+func (a *Auth) releaseWatcher(hash [32]byte, done chan struct{}) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.watchers[hash] == done {
+		a.release(hash)
 	}
 }
 
