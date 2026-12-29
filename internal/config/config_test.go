@@ -61,7 +61,7 @@ func TestDefaults(t *testing.T) {
 func TestOverrides(t *testing.T) {
 	c, err := Load(env(t,
 		"FW_LISTEN_ADDR=127.0.0.1:9000", "FW_DB_PATH=/tmp/x.db",
-		"FW_TRUSTED_PROXIES=10.0.0.0/8, 192.168.1.1,::1",
+		"FW_TRUSTED_PROXIES=10.0.0.0/8, 192.168.1.1,::1,::ffff:172.16.0.0/108",
 		"FW_RETENTION_DAYS=5", "FW_IDLE_END_HOURS=2",
 		"FW_UI_SESSION_IDLE_DAYS=1", "FW_UI_SESSION_MAX_DAYS=2",
 		"FW_LOG_LEVEL=debug", "FW_LOG_FORMAT=json",
@@ -73,6 +73,7 @@ func TestOverrides(t *testing.T) {
 		netip.MustParsePrefix("10.0.0.0/8"),
 		netip.MustParsePrefix("192.168.1.1/32"),
 		netip.MustParsePrefix("::1/128"),
+		netip.MustParsePrefix("172.16.0.0/12"),
 	}
 	if !slices.Equal(c.TrustedProxies, want) {
 		t.Errorf("TrustedProxies = %v", c.TrustedProxies)
@@ -153,7 +154,10 @@ func TestPublicURL(t *testing.T) {
 		"http://[::1]:8080":           "http://[::1]:8080",
 		"http://[0:0:0:0:0:0:0:1]":    "http://[::1]",
 		"https://[2001:DB8:0::01]":    "https://[2001:db8::1]",
+		"https://[::ffff:192.0.2.1]":  "https://[::ffff:c000:201]",
+		"http://[::ffff:127.0.0.1]":   "http://[::ffff:7f00:1]",
 		"https://FW.example.com:443/": "https://fw.example.com",
+		"https://fw.example.com:0443": "https://fw.example.com",
 		"https://fw.example.com:8443": "https://fw.example.com:8443",
 		"https://xn--mnchen-3ya.test": "https://xn--mnchen-3ya.test",
 	}
@@ -168,6 +172,7 @@ func TestPublicURL(t *testing.T) {
 		"https://user:pw@fw.example.com", "https://fw.example.com/sub",
 		"https://fw.example.com?q=1", "https://fw.example.com#f", "https://",
 		"https://münchen.test", "https://m%C3%BCnchen.test",
+		"https://[fe80::1%25eth0]", "https://fw.example.com:99999",
 	}
 	for _, in := range bad {
 		if _, err := Load([]string{"FW_PUBLIC_URL=" + in, "FW_PASSWORD_HASH=" + testHash(t)}); err == nil {

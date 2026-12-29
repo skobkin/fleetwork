@@ -3,6 +3,7 @@
 package config
 
 import (
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -159,11 +160,25 @@ func publicURL(raw string) (string, error) {
 	if strings.ContainsFunc(host, func(r rune) bool { return r > unicode.MaxASCII }) {
 		return "", errors.New("must have an international host name in its ASCII form, which starts with xn--")
 	}
-	// They also shorten an IPv6 address.
+	// They also shorten an IPv6 address, and open none with a zone.
 	if addr, err := netip.ParseAddr(host); err == nil {
+		if addr.Zone() != "" {
+			return "", errors.New("must not have an IPv6 address with a zone")
+		}
 		host = addr.String()
+		if addr.Is4In6() { // written in hexadecimal by browsers, but not by String
+			b := addr.As16()
+			host = fmt.Sprintf("::ffff:%x:%x", binary.BigEndian.Uint16(b[12:]), binary.BigEndian.Uint16(b[14:]))
+		}
 	}
 	port := u.Port()
+	if port != "" {
+		n, err := strconv.ParseUint(port, 10, 16)
+		if err != nil {
+			return "", errors.New("has an invalid port")
+		}
+		port = strconv.FormatUint(n, 10) // without leading zeros
+	}
 	switch u.Scheme {
 	case "https":
 		if port == "443" {
@@ -238,6 +253,10 @@ func prefixes(list string) ([]netip.Prefix, error) {
 			continue
 		}
 		if p, err := netip.ParsePrefix(item); err == nil {
+			// Clients are compared as plain IPv4, which a mapped range never holds.
+			if p.Addr().Is4In6() && p.Bits() >= 96 {
+				p = netip.PrefixFrom(p.Addr().Unmap(), p.Bits()-96)
+			}
 			out = append(out, p.Masked())
 
 			continue
