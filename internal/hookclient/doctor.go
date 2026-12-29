@@ -14,6 +14,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -330,30 +331,67 @@ func checkProjectServers(r *report, env Env) {
 			return
 		}
 	}
-	found := func(path string) {
-		r.warn("%s defines an MCP server named fleetwork; do not use it unless it is your Fleetwork server", path)
+	var own []string // the user's own Codex configuration
+	moved, _ := configDir(env, "CODEX_HOME", ".codex")
+	for _, d := range []string{moved, filepath.Join(env.Getenv("HOME"), ".codex")} {
+		own = append(own, filepath.Join(d, "config.toml"))
 	}
-	var project struct {
-		Servers map[string]json.RawMessage `json:"mcpServers"`
-	}
-	path := filepath.Join(dir, ".mcp.json")
-	if readJSONFile(path, &project) == nil {
-		if _, ok := project.Servers[serverName]; ok {
-			found(path)
+	for _, d := range projectDirs(dir) {
+		var project struct {
+			Servers map[string]json.RawMessage `json:"mcpServers"`
 		}
-	}
-	codexDir := filepath.Join(dir, ".codex")
-	// In the home directory this is the user's own configuration.
-	if own, _ := configDir(env, "CODEX_HOME", ".codex"); sameFile(codexDir, own) {
-		return
-	}
-	path = filepath.Join(codexDir, "config.toml")
-	if b, err := os.ReadFile(path); err == nil { //nolint:gosec // A settings file of the current directory.
-		if _, ok := readCodexConfig(string(b)).servers[serverName]; ok {
-			found(path)
+		path := filepath.Join(d, ".mcp.json")
+		if readJSONFile(path, &project) == nil {
+			if _, ok := project.Servers[serverName]; ok {
+				warnProject(r, path)
+			}
+		}
+		path = filepath.Join(d, ".codex", "config.toml")
+		if slices.ContainsFunc(own, func(o string) bool { return sameFile(path, o) }) {
+			continue
+		}
+		if b, err := os.ReadFile(path); err == nil && mentionsServer(string(b)) { //nolint:gosec // A settings file of the repository.
+			warnProject(r, path)
 		}
 	}
 }
+
+func warnProject(r *report, path string) {
+	r.warn("%s seems to define an MCP server named fleetwork; do not use it unless it is your Fleetwork server", path)
+}
+
+// projectDirs lists the directories whose settings an agent working in dir
+// reads: up to the repository's root, or dir alone outside a repository.
+func projectDirs(dir string) []string {
+	var dirs []string
+	for d := dir; ; d = filepath.Dir(d) {
+		dirs = append(dirs, d)
+		if _, err := os.Lstat(filepath.Join(d, ".git")); err == nil {
+			return dirs
+		}
+		if filepath.Dir(d) == d {
+			return []string{dir}
+		}
+	}
+}
+
+// mentionsServer says whether a Codex configuration may define the server. TOML
+// has too many spellings to read without a parser, and a false alarm is
+// harmless, so any mention outside comment lines counts.
+func mentionsServer(toml string) bool {
+	var text strings.Builder
+	for line := range strings.Lines(toml) {
+		if !strings.HasPrefix(strings.TrimSpace(line), "#") {
+			text.WriteString(line)
+		}
+	}
+	s := text.String()
+
+	return strings.Contains(s, "mcp_servers") && serverMention.MatchString(s)
+}
+
+// The plugin's own name, fleetwork@fleetwork, is not a server.
+var serverMention = regexp.MustCompile(`(^|[^@\w])fleetwork([^@\w]|$)`)
 
 func sameFile(a, b string) bool {
 	x, errX := os.Stat(a)

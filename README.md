@@ -377,8 +377,9 @@ Start on the machine that isn't showing up:
 It checks the configuration, the connection, the key, the versions, the plugin,
 the hooks and the MCP server of both harnesses, and never prints the key. Lines
 marked `FAIL` say what to do. Lines marked `warn` point at a risk: a file with
-the key that others can read, or a server named `fleetwork` that the directory
-you run it in brings along (`.mcp.json` or `.codex/config.toml`).
+the key that others can read, or a server named `fleetwork` that a repository
+seems to bring along (`.mcp.json` or `.codex/config.toml`, looked for from the
+directory you run it in up to the repository's root).
 
 Don't use a `fleetwork` server that a repository brings along. In Claude Code the
 hooks leave one from `.mcp.json` or an agent file alone, so Claude asks you
