@@ -1,9 +1,12 @@
 package fleet_test
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
+	"strings"
 	"testing"
 	"time"
 
@@ -80,5 +83,66 @@ func TestArchivedPlansPerSession(t *testing.T) {
 	}
 	if len(detail.Plans[20].Items) != 2 {
 		t.Errorf("items of the oldest: %+v", detail.Plans[20].Items)
+	}
+}
+
+// One warning per machine, budget and day tells the operator without filling
+// the log.
+func TestSpentBudgetsAreLogged(t *testing.T) {
+	var log bytes.Buffer
+	old := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&log, nil)))
+	t.Cleanup(func() { slog.SetDefault(old) })
+
+	w := newWorld(t)
+	one, two := w.machine("secret-name"), w.machine("two")
+	refuse := func(machine int64, id string) {
+		t.Helper()
+		if err := w.svc.SpendPlanBytes(machine, 20_000_001); err == nil {
+			t.Fatal("plan bytes accepted")
+		}
+		if id == "" {
+			return
+		}
+		e := w.event(hookproto.EventSessionStart, func(e *hookproto.Event) { e.SessionID = id })
+		if _, err := w.svc.HandleEvent(context.Background(), machine, e); !errors.Is(err, fleet.ErrSessionBudget) {
+			t.Fatalf("session accepted: %v", err)
+		}
+	}
+	for i := range 1000 {
+		w.send(one, hookproto.EventSessionEnd, func(e *hookproto.Event) { e.SessionID = fmt.Sprintf("s%d", i) })
+	}
+	log.Reset()
+	for range 3 {
+		refuse(one, "late-session")
+		refuse(two, "")
+	}
+	lines := strings.Split(strings.TrimSpace(log.String()), "\n")
+	if len(lines) != 3 {
+		t.Fatalf("%d lines:\n%s", len(lines), log.String())
+	}
+	for _, want := range []string{
+		fmt.Sprintf(`budget="plan data" machine=%d`, one), fmt.Sprintf(`budget="plan data" machine=%d`, two),
+		fmt.Sprintf(`budget="new sessions" machine=%d`, one),
+	} {
+		if !strings.Contains(log.String(), want) {
+			t.Errorf("missing %s in\n%s", want, log.String())
+		}
+	}
+	for _, content := range []string{"secret-name", "late-session", "20000001", "/home"} {
+		if strings.Contains(log.String(), content) {
+			t.Errorf("logged %q:\n%s", content, log.String())
+		}
+	}
+	log.Reset()
+	w.clock.Advance(23 * time.Hour)
+	refuse(two, "")
+	if log.Len() != 0 {
+		t.Errorf("warned again within a day: %s", log.String())
+	}
+	w.clock.Advance(time.Hour)
+	refuse(two, "")
+	if strings.Count(log.String(), "level=WARN") != 1 {
+		t.Errorf("no warning the next day: %s", log.String())
 	}
 }

@@ -83,7 +83,8 @@ func New(store *sqlite.Store, cfg Config, clock func() time.Time, notify Notifie
 	return &Service{
 		store: store, cfg: cfg, clock: clock, notify: notify,
 		seen: map[int64]view{}, touched: map[int64]touch{},
-		planBytes: newBudget(planBytesPerDay), newSessions: newBudget(sessionsPerDay),
+		planBytes:   newBudget("plan data", planBytesPerDay),
+		newSessions: newBudget("new sessions", sessionsPerDay),
 	}
 }
 

@@ -2,6 +2,7 @@ package fleet
 
 import (
 	"errors"
+	"log/slog"
 	"sync"
 	"time"
 
@@ -32,17 +33,20 @@ var ErrSessionBudget = errors.New("this machine has started too many Fleetwork s
 // budget is a token bucket per machine that holds a day's amount and refills
 // over a day. It is kept in memory, so a restart fills it again.
 type budget struct {
+	name  string
 	daily int
 
 	mu        sync.Mutex
 	byMachine map[int64]*rate.Limiter
+	warned    map[int64]time.Time // when a refusal was last logged
 }
 
-func newBudget(daily int) *budget {
-	return &budget{daily: daily, byMachine: map[int64]*rate.Limiter{}}
+func newBudget(name string, daily int) *budget {
+	return &budget{name: name, daily: daily, byMachine: map[int64]*rate.Limiter{}, warned: map[int64]time.Time{}}
 }
 
-// take removes n from a machine's bucket, or nothing if it holds less.
+// take removes n from a machine's bucket, or nothing if it holds less. The
+// first refusal of a day is logged.
 func (b *budget) take(machineID int64, n int, now time.Time) bool {
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -52,7 +56,15 @@ func (b *budget) take(machineID int64, n int, now time.Time) bool {
 		b.byMachine[machineID] = limiter
 	}
 
-	return limiter.AllowN(now, n)
+	if limiter.AllowN(now, n) {
+		return true
+	}
+	if last, ok := b.warned[machineID]; !ok || now.Sub(last) >= 24*time.Hour {
+		b.warned[machineID] = now
+		slog.Warn("a machine has spent its daily budget", "budget", b.name, "machine", machineID)
+	}
+
+	return false
 }
 
 // SpendPlanBytes counts the arguments of a plan call against the machine's
