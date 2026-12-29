@@ -17,7 +17,7 @@ func TestOnlyAllowlistedDataLeaves(t *testing.T) {
 	}
 	private := []string{
 		"prompt", "tool_input", "tool_response", "last_assistant_message", "compact_summary",
-		"transcript_path", "agent_transcript_path", "permission_suggestions", "background_tasks",
+		"transcript_path", "agent_transcript_path", "permission_suggestions", "background_tasks", "command_args",
 	}
 	for _, name := range fixtures(t) {
 		t.Run(name, func(t *testing.T) {
@@ -53,12 +53,7 @@ func TestOnlyAllowlistedDataLeaves(t *testing.T) {
 				t.Fatal(err)
 			}
 			// Text that is also an allowlisted value, such as a session ID, may appear.
-			var public []string
-			for k, v := range input {
-				if s, ok := v.(string); ok && (allowed[k] || k == "tool_name" || k == "hook_event_name") {
-					public = append(public, s)
-				}
-			}
+			public := publicValues(input, allowed)
 			for _, k := range private {
 				for _, s := range leaves(input[k]) {
 					if len(s) < 6 || strings.Contains(strings.Join(public, "\n"), s) {
@@ -77,6 +72,32 @@ func TestOnlyAllowlistedDataLeaves(t *testing.T) {
 			}
 		})
 	}
+}
+
+// publicValues are the parts of a payload that may leave: the allowlisted
+// fields, the command's name and the IDs of spawned and background agents.
+func publicValues(input map[string]any, allowed map[string]bool) []string {
+	var public []string
+	for k, v := range input {
+		if s, ok := v.(string); ok && (allowed[k] || k == "tool_name" || k == "hook_event_name" || k == "command_name") {
+			public = append(public, s)
+		}
+	}
+	if response, ok := input["tool_response"].(map[string]any); ok {
+		if id, ok := response["agentId"].(string); ok {
+			public = append(public, id)
+		}
+	}
+	tasks, _ := input["background_tasks"].([]any)
+	for _, task := range tasks {
+		if m, ok := task.(map[string]any); ok {
+			if id, ok := m["id"].(string); ok {
+				public = append(public, id)
+			}
+		}
+	}
+
+	return public
 }
 
 func leaves(v any) []string {

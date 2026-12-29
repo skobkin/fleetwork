@@ -6,6 +6,7 @@ import (
 	"errors"
 	"path"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 	"unicode"
@@ -22,27 +23,31 @@ const (
 
 // Hook event names, as sent by the harnesses in hook_event_name.
 const (
-	EventSessionStart       = "SessionStart"
-	EventUserPromptSubmit   = "UserPromptSubmit"
-	EventPreToolUse         = "PreToolUse"
-	EventPostToolUse        = "PostToolUse"
-	EventPostToolUseFailure = "PostToolUseFailure"
-	EventPermissionRequest  = "PermissionRequest"
-	EventPermissionDenied   = "PermissionDenied"
-	EventNotification       = "Notification"
-	EventSubagentStart      = "SubagentStart"
-	EventSubagentStop       = "SubagentStop"
-	EventStop               = "Stop"
-	EventStopFailure        = "StopFailure"
-	EventInterrupt          = "Interrupt"
-	EventSessionEnd         = "SessionEnd"
+	EventSessionStart     = "SessionStart"
+	EventUserPromptSubmit = "UserPromptSubmit"
+	// Claude Code only: a slash command, sent along with its prompt.
+	EventUserPromptExpansion = "UserPromptExpansion"
+	EventPreToolUse          = "PreToolUse"
+	EventPostToolUse         = "PostToolUse"
+	EventPostToolUseFailure  = "PostToolUseFailure"
+	EventPermissionRequest   = "PermissionRequest"
+	EventPermissionDenied    = "PermissionDenied"
+	EventNotification        = "Notification"
+	EventSubagentStart       = "SubagentStart"
+	EventSubagentStop        = "SubagentStop"
+	EventStop                = "Stop"
+	EventStopFailure         = "StopFailure"
+	EventInterrupt           = "Interrupt"
+	EventSessionEnd          = "SessionEnd"
 )
 
 // Tool names the server and client treat specially.
 const (
 	ToolAskUserQuestion = "AskUserQuestion"
-	ToolPlanSet         = "mcp__fleetwork__plan_set"
-	ToolPlanUpdate      = "mcp__fleetwork__plan_update"
+	// A sub-agent ends by handing its report back with this.
+	ToolSubagentHandback = "SubagentHandback"
+	ToolPlanSet          = "mcp__fleetwork__plan_set"
+	ToolPlanUpdate       = "mcp__fleetwork__plan_update"
 )
 
 // Fields the client adds to the input of the two plan tools.
@@ -58,6 +63,8 @@ const (
 	maxClientVersion = 64
 	// Client times outside these years are a broken clock.
 	minYear, maxYear = 2020, 2099
+	// MaxBackgroundAgents bounds the list of agents a stop names.
+	MaxBackgroundAgents = 64
 )
 
 // Event is what the client posts for one hook call. It deliberately has no
@@ -83,6 +90,19 @@ type Event struct {
 	Notification    string `json:"notification,omitempty"` // type only
 	StopHookActive  bool   `json:"stop_hook_active,omitempty"`
 	BackgroundTasks int    `json:"background_tasks,omitempty"`
+	// PromptID ties a command's expansion to its prompt.
+	PromptID string `json:"prompt_id,omitempty"`
+	Command  string `json:"command,omitempty"` // UserPromptExpansion, name only
+	// Report marks a prompt that is a background agent's report.
+	Report bool `json:"report,omitempty"`
+	// BackgroundAgents are the running sub-agents a stop lists; it is complete
+	// only with AgentsListed.
+	BackgroundAgents []string `json:"background_agents,omitempty"`
+	AgentsListed     bool     `json:"agents_listed,omitempty"`
+	// SpawnedAgent is the agent an Agent or Task call started. Without
+	// SpawnedBackground the call also saw it finish.
+	SpawnedAgent      string `json:"spawned_agent,omitempty"`
+	SpawnedBackground bool   `json:"spawned_background,omitempty"`
 }
 
 // Reply is the server's answer to an Event.
@@ -91,7 +111,16 @@ type Reply struct {
 	Block   string `json:"block,omitempty"`   // becomes a stop block with this reason
 }
 
-var idPattern = regexp.MustCompile(`^[A-Za-z0-9._:-]{1,128}$`)
+var (
+	idPattern      = regexp.MustCompile(`^[A-Za-z0-9._:-]{1,128}$`)
+	commandPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$`)
+)
+
+// ValidID reports whether v can be the ID of an agent, prompt or tool call.
+func ValidID(v string) bool { return idPattern.MatchString(v) }
+
+// ValidCommand reports whether v can be the name of a command.
+func ValidCommand(v string) bool { return commandPattern.MatchString(v) }
 
 // Invisible reports whether r is a format character (Unicode category Cf), such
 // as a bidirectional control, which changes how text reads or hides in it. The
@@ -128,6 +157,15 @@ func (e Event) Validate() error {
 		return errors.New("invalid tool_use_id")
 	case len(e.CWD) > maxCWD || !path.IsAbs(e.CWD) || strings.ContainsFunc(e.CWD, unsafeInPath):
 		return errors.New("cwd must be an absolute path without control or invisible characters")
+	case e.PromptID != "" && !ValidID(e.PromptID):
+		return errors.New("invalid prompt_id")
+	case e.Command != "" && !ValidCommand(e.Command):
+		return errors.New("invalid command")
+	case len(e.BackgroundAgents) > MaxBackgroundAgents ||
+		slices.ContainsFunc(e.BackgroundAgents, func(id string) bool { return !ValidID(id) }):
+		return errors.New("invalid background_agents")
+	case e.SpawnedAgent != "" && !ValidID(e.SpawnedAgent):
+		return errors.New("invalid spawned_agent")
 	case e.BackgroundTasks < 0:
 		return errors.New("negative background_tasks")
 	}

@@ -22,6 +22,18 @@
         ]
       }
     ],
+    "UserPromptExpansion": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "exec /bin/sh -c 'exec 2>/dev/null; trap \"exit 0\" EXIT; set -f; IFS=:; c=\"$HOME/.local/bin/fleetwork-client\"; for d in $PATH; do case $d in /*) if [ -f \"$d/fleetwork-client\" ] && [ -x \"$d/fleetwork-client\" ]; then c=\"$d/fleetwork-client\"; break; fi ;; esac; done; case $c in /*) [ -x \"$c\" ] && \"$c\" hook claude ;; esac; exit 0'",
+            "timeout": 5,
+            "async": true
+          }
+        ]
+      }
+    ],
     "PreToolUse": [
       {
         "matcher": "^mcp__fleetwork__plan_(set|update)$",

@@ -1,8 +1,8 @@
 package hookclient
 
 import (
+	"bytes"
 	"encoding/json"
-	"regexp"
 	"strings"
 	"time"
 	"unicode"
@@ -13,8 +13,6 @@ import (
 // maxField bounds the descriptive strings that are sent.
 const maxField = 200
 
-var toolUseIDPattern = regexp.MustCompile(`^[A-Za-z0-9._:-]{1,128}$`)
-
 // hookCall is what the client reads from a hook call. Everything it does not
 // name here stays on the machine.
 type hookCall struct {
@@ -24,6 +22,9 @@ type hookCall struct {
 	mcpSource                                                        string // where Claude Code got the tool's server from
 	stopHookActive                                                   bool
 	backgroundTasks                                                  int
+	promptID, command, spawnedAgent                                  string
+	report, agentsListed, spawnedBackground                          bool
+	backgroundAgents                                                 []string
 	toolInput                                                        json.RawMessage // only goes back to the harness
 }
 
@@ -61,6 +62,19 @@ func parse(raw []byte) (hookCall, bool) {
 		p.stopHookActive = false
 	}
 	p.backgroundTasks = running(fields["background_tasks"])
+	p.promptID = text("prompt_id")
+	switch p.event {
+	case hookproto.EventUserPromptExpansion:
+		p.command = text("command_name")
+	case hookproto.EventUserPromptSubmit:
+		p.report = isReport(text("prompt"))
+	case hookproto.EventStop:
+		p.backgroundAgents, p.agentsListed = runningAgents(fields["background_tasks"])
+	case hookproto.EventPostToolUse:
+		if p.rawTool == "Agent" || p.rawTool == "Task" {
+			p.spawnedAgent, p.spawnedBackground = spawned(fields["tool_response"])
+		}
+	}
 	var server struct {
 		Source string `json:"source"`
 	}
@@ -69,6 +83,59 @@ func parse(raw []byte) (hookCall, bool) {
 	}
 
 	return p, true
+}
+
+// isReport reports whether a prompt is a background agent's report. The prompt
+// itself is not sent.
+func isReport(prompt string) bool {
+	prompt = strings.TrimLeftFunc(prompt, unicode.IsSpace)
+
+	return strings.HasPrefix(prompt, "<task-notification>") || strings.HasPrefix(prompt, `<agent-message from="`)
+}
+
+// runningAgents lists the IDs of the running sub-agents among the background
+// tasks. It is all or nothing: the server ends the agents a list leaves out.
+func runningAgents(raw json.RawMessage) ([]string, bool) {
+	var tasks []struct {
+		ID     json.RawMessage `json:"id"`
+		Type   json.RawMessage `json:"type"`
+		Status string          `json:"status"`
+	}
+	// A null would decode into an empty list.
+	if !bytes.HasPrefix(bytes.TrimSpace(raw), []byte("[")) || json.Unmarshal(raw, &tasks) != nil {
+		return nil, false
+	}
+	var ids []string
+	for _, t := range tasks {
+		var kind, id string
+		if json.Unmarshal(t.Type, &kind) != nil || kind != "subagent" || t.Status != "" && t.Status != "running" {
+			continue
+		}
+		if json.Unmarshal(t.ID, &id) != nil || !hookproto.ValidID(id) || len(ids) == hookproto.MaxBackgroundAgents {
+			return nil, false
+		}
+		ids = append(ids, id)
+	}
+
+	return ids, true
+}
+
+// spawned reads which agent an Agent or Task call started, and whether it may
+// still be running: only a plain "completed" says it is not. Nothing else of
+// the response is kept.
+func spawned(raw json.RawMessage) (id string, background bool) {
+	var response map[string]json.RawMessage
+	if json.Unmarshal(raw, &response) != nil || json.Unmarshal(response["agentId"], &id) != nil || !hookproto.ValidID(id) {
+		return "", false
+	}
+	var status string
+	var async bool
+	done := json.Unmarshal(response["status"], &status) == nil && status == "completed"
+	if v, ok := response["isAsync"]; ok && (json.Unmarshal(v, &async) != nil || async) {
+		done = false
+	}
+
+	return id, !done
 }
 
 // running counts the background tasks that are still running. Nothing else
@@ -107,10 +174,17 @@ func clip(s string) string {
 }
 
 func (p hookCall) build(harness, version string, at time.Time) hookproto.Event {
-	id := p.toolUseID
-	// The server refuses the whole event for a bad ID; it can do without one.
-	if !toolUseIDPattern.MatchString(id) {
+	// The server refuses the whole event for a bad ID or name; it can do
+	// without one.
+	id, promptID, command := p.toolUseID, p.promptID, p.command
+	if !hookproto.ValidID(id) {
 		id = ""
+	}
+	if !hookproto.ValidID(promptID) {
+		promptID = ""
+	}
+	if !hookproto.ValidCommand(command) {
+		command = ""
 	}
 
 	return hookproto.Event{
@@ -131,5 +205,13 @@ func (p hookCall) build(harness, version string, at time.Time) hookproto.Event {
 		Notification:    p.notification,
 		StopHookActive:  p.stopHookActive,
 		BackgroundTasks: p.backgroundTasks,
+
+		PromptID:          promptID,
+		Command:           command,
+		Report:            p.report,
+		BackgroundAgents:  p.backgroundAgents,
+		AgentsListed:      p.agentsListed,
+		SpawnedAgent:      p.spawnedAgent,
+		SpawnedBackground: p.spawnedBackground,
 	}
 }

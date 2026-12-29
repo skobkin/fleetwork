@@ -84,8 +84,9 @@ func TestPluginHooks(t *testing.T) {
 		"Stop", "Interrupt", "SubagentStart", "SubagentStop",
 	}
 	events := map[string][]string{
-		"claude": append(slices.Clone(common), "PostToolUseFailure", "PermissionDenied", "Notification", "StopFailure"),
-		"codex":  common,
+		"claude": append(slices.Clone(common),
+			"PostToolUseFailure", "PermissionDenied", "Notification", "StopFailure", "UserPromptExpansion"),
+		"codex": common,
 	}
 	for harness, want := range events {
 		var f hookFile
@@ -109,7 +110,7 @@ func TestPluginHooks(t *testing.T) {
 				if len(g.Hooks) != 1 || h.Type != "command" || h.Command != command(harness, extra) {
 					t.Errorf("%s %s: command %q", harness, event, h.Command)
 				}
-				if h.Async != (event == "PreToolUse" && !plan) {
+				if h.Async != (event == "PreToolUse" && !plan || event == "UserPromptExpansion") {
 					t.Errorf("%s %s: async %v", harness, event, h.Async)
 				}
 				// Codex allows 3 s at most for these two; the client needs up to 2.5 s.
