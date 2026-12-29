@@ -399,7 +399,7 @@ components:
       required: [v, client_version, harness, event, at, session_id, cwd, project]
       properties:
         v: {type: integer, enum: [1]}
-        client_version: {type: string}
+        client_version: {type: string, maxLength: 64}
         harness: {type: string, enum: [claude, codex]}
         event: {type: string}
         at: {type: string, format: date-time}

@@ -6,10 +6,14 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func valid() Event {
-	return Event{V: 1, Harness: HarnessClaude, Event: EventStop, SessionID: "abc-1.2:3_4", CWD: "/home/dev/a b's ü"}
+	return Event{
+		V: 1, Harness: HarnessClaude, Event: EventStop, At: time.Date(2026, 12, 29, 10, 0, 0, 0, time.UTC),
+		SessionID: "abc-1.2:3_4", CWD: "/home/dev/a b's ü",
+	}
 }
 
 func TestValidate(t *testing.T) {

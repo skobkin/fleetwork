@@ -53,8 +53,11 @@ const (
 )
 
 const (
-	maxEventName = 64
-	maxCWD       = 4096
+	maxEventName     = 64
+	maxCWD           = 4096
+	maxClientVersion = 64
+	// Client times outside these years are a broken clock.
+	minYear, maxYear = 2020, 2099
 )
 
 // Event is what the client posts for one hook call. It deliberately has no
@@ -90,11 +93,17 @@ type Reply struct {
 
 var idPattern = regexp.MustCompile(`^[A-Za-z0-9._:-]{1,128}$`)
 
-// Validate checks the fields the server relies on.
+// Validate checks the fields the server relies on. Other free text is cut to
+// length where it is stored, so that a long branch name doesn't lose events.
 func (e Event) Validate() error {
 	switch {
 	case e.V != Version:
 		return errors.New("unsupported protocol version")
+	case len(e.ClientVersion) > maxClientVersion ||
+		strings.ContainsFunc(e.ClientVersion, func(r rune) bool { return r < ' ' || r > '~' }):
+		return errors.New("client_version must be at most 64 printable ASCII characters")
+	case e.At.UTC().Year() < minYear || e.At.UTC().Year() > maxYear:
+		return errors.New("at is missing or not between 2020 and 2100")
 	case e.Harness != HarnessClaude && e.Harness != HarnessCodex:
 		return errors.New("unknown harness")
 	case e.Event == "" || len(e.Event) > maxEventName:
