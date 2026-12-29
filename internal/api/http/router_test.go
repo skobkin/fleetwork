@@ -3,6 +3,7 @@ package httpapi
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -221,5 +222,21 @@ func TestOpenAPIMatchesRouter(t *testing.T) {
 	slices.Sort(routed)
 	if !slices.Equal(documented, routed) {
 		t.Errorf("document:\n%v\nrouter:\n%v", documented, routed)
+	}
+}
+
+func TestHealthCheck(t *testing.T) {
+	var broken error
+	d := full()
+	d.Healthy = func(context.Context) error { return broken }
+	h := NewRouter(d)
+	if w := do(h, "GET", "/healthz", ""); w.Code != http.StatusOK || w.Body.String() != "ok" {
+		t.Errorf("healthy: %d %q", w.Code, w.Body)
+	}
+	broken = errors.New("disk at /secret/place failed")
+	w := do(h, "GET", "/healthz", "")
+	if w.Code != http.StatusServiceUnavailable || w.Header().Get("Content-Type") != "application/problem+json" ||
+		strings.Contains(w.Body.String(), "secret") {
+		t.Errorf("unhealthy: %d %v %q", w.Code, w.Header(), w.Body)
 	}
 }

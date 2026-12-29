@@ -5,8 +5,10 @@ package httpapi
 import (
 	"context"
 	"io"
+	"log/slog"
 	"net/http"
 	"strings"
+	"time"
 )
 
 // Deps are the handlers and authentication of the routes. A nil handler answers
@@ -23,6 +25,9 @@ type Deps struct {
 	MCP      http.Handler
 	Docs     http.Handler // Swagger UI and the OpenAPI document
 	Frontend http.Handler
+
+	// Healthy reports whether the server can do its work; nil means it can.
+	Healthy func(context.Context) error
 }
 
 type access int
@@ -42,7 +47,7 @@ var routes = []struct {
 	access  access
 	handler func(Deps) http.Handler
 }{
-	{"GET /healthz", public, func(Deps) http.Handler { return http.HandlerFunc(healthz) }},
+	{"GET /healthz", public, func(d Deps) http.Handler { return healthz(d.Healthy) }},
 	{"POST /hooks/v1/event", machine, func(d Deps) http.Handler { return d.Hooks }},
 	{"POST /mcp", machine, func(d Deps) http.Handler { return d.MCP }},
 	{"POST /api/v1/login", public, func(d Deps) http.Handler { return d.Login }},
@@ -121,8 +126,24 @@ func orNotImplemented(h http.Handler) http.Handler {
 	})
 }
 
-func healthz(w http.ResponseWriter, _ *http.Request) {
-	_, _ = io.WriteString(w, "ok")
+// healthTimeout bounds the health check, which waits for the database.
+const healthTimeout = 5 * time.Second
+
+// healthz needs no login, so its answer tells nothing about a failure.
+func healthz(healthy func(context.Context) error) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if healthy != nil {
+			ctx, cancel := context.WithTimeout(r.Context(), healthTimeout)
+			defer cancel()
+			if err := healthy(ctx); err != nil {
+				slog.ErrorContext(ctx, "health check failed", "error", err)
+				WriteProblem(w, http.StatusServiceUnavailable, "the database is not available")
+
+				return
+			}
+		}
+		_, _ = io.WriteString(w, "ok")
+	})
 }
 
 // securityHeaders sets the headers of every response. A handler may replace

@@ -13,10 +13,11 @@ paths:
       security: []
       responses:
         '200':
-          description: The server runs
+          description: The server runs and can use its database
           content:
             text/plain:
               schema: {type: string}
+        '503': {$ref: '#/components/responses/Problem'}
   /hooks/v1/event:
     post:
       summary: Report one hook event
