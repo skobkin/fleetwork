@@ -26,6 +26,10 @@ type Deps struct {
 
 	// Healthy reports whether the server can do its work; nil means it can.
 	Healthy func(context.Context) error
+
+	// HTTPS says that the public URL is https: browsers are then told to use
+	// nothing else.
+	HTTPS bool
 }
 
 type access int
@@ -91,7 +95,7 @@ func NewRouter(d Deps) http.Handler {
 	})
 	mux.Handle("/", fallback(orNotImplemented(d.Frontend)))
 
-	return securityHeaders(limitBody(mux))
+	return securityHeaders(d.HTTPS, limitBody(mux))
 }
 
 // fallback gives the frontend every other page, but never answers for the API.
@@ -142,7 +146,7 @@ func healthz(healthy func(context.Context) error) http.Handler {
 
 // securityHeaders sets the headers of every response. A handler may replace
 // them, as the documentation page does to allow data: images.
-func securityHeaders(next http.Handler) http.Handler {
+func securityHeaders(https bool, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		h := w.Header()
 		h.Set("Content-Security-Policy",
@@ -150,6 +154,10 @@ func securityHeaders(next http.Handler) http.Handler {
 		h.Set("X-Content-Type-Options", "nosniff")
 		h.Set("X-Frame-Options", "DENY")
 		h.Set("Referrer-Policy", "same-origin")
+		if https {
+			// One year. Other names of the domain are none of our business.
+			h.Set("Strict-Transport-Security", "max-age=31536000")
+		}
 		if isAPI(r.URL.Path) || r.URL.Path == "/mcp" {
 			h.Set("Cache-Control", "no-store")
 		}

@@ -10,6 +10,7 @@ import (
 	"net"
 	"net/http"
 	"runtime/debug"
+	"strings"
 	"sync"
 	"time"
 
@@ -116,6 +117,7 @@ func (a *App) assemble(ctx context.Context, cfg config.Config, clock func() time
 		Docs:     apidocs.Handler(),
 		Frontend: frontend.Handler(),
 		Healthy:  a.health.check,
+		HTTPS:    strings.HasPrefix(cfg.PublicURL, "https://"),
 	}))
 
 	return nil

@@ -258,3 +258,19 @@ func TestHealthCheckIsBounded(t *testing.T) {
 		t.Errorf("limit %v", left)
 	}
 }
+
+func TestHSTS(t *testing.T) {
+	for _, https := range []bool{true, false} {
+		d := full()
+		d.HTTPS = https
+		want := ""
+		if https {
+			want = "max-age=31536000"
+		}
+		for _, path := range []string{"/", "/api/v1/me", "/healthz", "/api/v1/nothing"} {
+			if got := do(NewRouter(d), "GET", path, "").Header().Get("Strict-Transport-Security"); got != want {
+				t.Errorf("https %v %s: %q", https, path, got)
+			}
+		}
+	}
+}

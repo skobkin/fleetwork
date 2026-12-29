@@ -165,6 +165,7 @@ Only `Bearer` is accepted. It is what the MCP specification uses; `token` is a G
   - A successful login sets a device cookie, kept for a year and across logout (`__Host-`, HttpOnly, Secure, SameSite=Strict; only its hash is stored). A known device has its own 5 failures per 15 min instead of the address and overall limits, and gets the hashing slot first; once those are used up it counts as an unknown device, so a stolen cookie can't lock its browser out. The cookie never replaces the password. At most 20 devices are kept, least recently used dropped first. They are kept when the password hash changes, so the owner's browser still gets in when an attack is the reason for the change; all sessions end.
   - All unknown devices together get 300 failures per 15 min, a brake on guessing. During such an attack a **new** device can still be blocked; a known one can't. The limits are held in memory, so restarting the server clears them: that lets a new browser in.
 - Origin checks on state-changing requests and the WebSocket. Logout or expiry closes open sockets.
+- When `FW_PUBLIC_URL` is https, every response carries `Strict-Transport-Security` for one year, without `includeSubDomains` or `preload`.
 
 **Agents**
 - One random 256-bit key per machine, replaceable, shown once (response marked `no-store`), managed on the Machines page. `fleetwork keys list|revoke` covers emergencies.

@@ -4,6 +4,7 @@ import (
 	"context"
 	"log/slog"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"strconv"
 	"strings"
@@ -348,4 +349,19 @@ func TestBackgroundPanic(t *testing.T) {
 		}
 	}
 	broken.set(false)
+}
+
+func TestHSTSFollowsThePublicURL(t *testing.T) {
+	for url, want := range map[string]string{"https://fw.example.com": "max-age=31536000", "http://127.0.0.1:8080": ""} {
+		a, err := app.New(t.Context(), loadConfig(t, url, dbPath(t), password), time.Now)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = a.Close() })
+		w := httptest.NewRecorder()
+		a.Handler().ServeHTTP(w, httptest.NewRequestWithContext(t.Context(), "GET", "/healthz", nil))
+		if got := w.Header().Get("Strict-Transport-Security"); got != want {
+			t.Errorf("%s: %q", url, got)
+		}
+	}
 }
