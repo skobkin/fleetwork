@@ -15,6 +15,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 
 	"fleetwork/internal/auth/ui"
 )
@@ -154,6 +155,10 @@ func publicURL(raw string) (string, error) {
 		return "", errors.New("must be an address like https://fw.example.com, without a path, query or user")
 	}
 	host := strings.ToLower(u.Hostname())
+	// Browsers send the ASCII form as the Origin, so no request would match.
+	if strings.ContainsFunc(host, func(r rune) bool { return r > unicode.MaxASCII }) {
+		return "", errors.New("must have an international host name in its ASCII form, which starts with xn--")
+	}
 	port := u.Port()
 	switch u.Scheme {
 	case "https":

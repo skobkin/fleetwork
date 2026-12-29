@@ -153,6 +153,7 @@ func TestPublicURL(t *testing.T) {
 		"http://[::1]:8080":           "http://[::1]:8080",
 		"https://FW.example.com:443/": "https://fw.example.com",
 		"https://fw.example.com:8443": "https://fw.example.com:8443",
+		"https://xn--mnchen-3ya.test": "https://xn--mnchen-3ya.test",
 	}
 	for in, want := range ok {
 		c, err := Load([]string{"FW_PUBLIC_URL=" + in, "FW_PASSWORD_HASH=" + testHash(t)})
@@ -164,6 +165,7 @@ func TestPublicURL(t *testing.T) {
 		"", "http://example.com", "http://10.0.0.1", "fw.example.com",
 		"https://user:pw@fw.example.com", "https://fw.example.com/sub",
 		"https://fw.example.com?q=1", "https://fw.example.com#f", "https://",
+		"https://münchen.test", "https://m%C3%BCnchen.test",
 	}
 	for _, in := range bad {
 		if _, err := Load([]string{"FW_PUBLIC_URL=" + in, "FW_PASSWORD_HASH=" + testHash(t)}); err == nil {
