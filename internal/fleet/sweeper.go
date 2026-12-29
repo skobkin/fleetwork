@@ -129,7 +129,7 @@ func (s *Service) timeouts(sess *domain.Session, now time.Time) ([]domain.Change
 // detached copies what domain.Sweep edits in place.
 func detached(s *domain.Session) domain.Session {
 	out := *s
-	out.Tools, out.Subagents = slices.Clone(s.Tools), slices.Clone(s.Subagents)
+	out.Tools, out.Waits, out.Subagents = slices.Clone(s.Tools), slices.Clone(s.Waits), slices.Clone(s.Subagents)
 
 	return out
 }

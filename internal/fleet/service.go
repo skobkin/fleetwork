@@ -47,10 +47,7 @@ const (
 // ErrInvalidEvent marks a hook event that was refused; the wrapping error says why.
 var ErrInvalidEvent = errors.New("invalid event")
 
-const (
-	touchEvery       = time.Minute
-	maxClientVersion = 64
-)
+const touchEvery = time.Minute
 
 // Service is the one way into the sessions for agents.
 type Service struct {
@@ -106,7 +103,7 @@ func (s *Service) HandleEvent(ctx context.Context, machineID int64, e hookproto.
 	if err != nil {
 		return hookproto.Reply{}, err
 	}
-	s.touch(ctx, machineID, clientVersion(e.ClientVersion))
+	s.touch(ctx, machineID, e.ClientVersion)
 
 	return reply, nil
 }
@@ -223,13 +220,4 @@ func (s *Service) touch(ctx context.Context, machineID int64, version string) {
 	if !known || newVersion {
 		s.notify.MachinesChanged()
 	}
-}
-
-// clientVersion drops a version that isn't a short printable word.
-func clientVersion(v string) string {
-	if len(v) > maxClientVersion || strings.ContainsFunc(v, func(r rune) bool { return r <= ' ' || r > '~' }) {
-		return ""
-	}
-
-	return v
 }

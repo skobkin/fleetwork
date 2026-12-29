@@ -50,7 +50,7 @@ func (r *recorder) add(format string, args ...any) {
 	}
 }
 
-func (r *recorder) SessionChanged(id int64)      { r.add("changed %d", id) }
+func (r *recorder) SessionChanged(id int64)     { r.add("changed %d", id) }
 func (r *recorder) SessionsRemoved(ids []int64) { r.add("removed %v", ids) }
 func (r *recorder) MachinesChanged()            { r.add("machines") }
 
@@ -423,10 +423,11 @@ func TestMachineUseIsRecordedOncePerMinute(t *testing.T) {
 	if got := get(); !got.LastUsedAt.Equal(w.clock.Now()) || got.ClientVersion != "v1.1.0" {
 		t.Errorf("plan call: %+v", got)
 	}
-	// A hostile version is not stored.
-	w.clock.Advance(time.Minute)
-	w.send(m, hookproto.EventStop, func(e *hookproto.Event) { e.ClientVersion = strings.Repeat("v", 5000) })
-	if got := get(); got.ClientVersion != "v1.1.0" {
-		t.Errorf("version %d characters", len(got.ClientVersion))
+	// A leading "v" is not another version.
+	before := get()
+	w.clock.Advance(time.Second)
+	w.send(m, hookproto.EventStop, func(e *hookproto.Event) { e.ClientVersion = "1.1.0" })
+	if got := get(); !got.LastUsedAt.Equal(*before.LastUsedAt) {
+		t.Error("written again for the same version")
 	}
 }

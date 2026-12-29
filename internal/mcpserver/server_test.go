@@ -121,6 +121,12 @@ func stamped(args map[string]any) map[string]any {
 	return args
 }
 
+func with(args map[string]any, name string, value any) map[string]any {
+	args[name] = value
+
+	return args
+}
+
 func TestOnlyTheTwoTools(t *testing.T) {
 	s := newServer(t)
 	_, key := s.machine(t, "one")
@@ -168,9 +174,9 @@ func TestOnlyTheTwoTools(t *testing.T) {
 	if size > 1800 {
 		t.Errorf("tool definitions take %d characters", size)
 	}
-	caps := session.InitializeResult().Capabilities
-	if caps.Tools == nil || caps.Logging != nil || caps.Prompts != nil || caps.Resources != nil {
-		t.Errorf("capabilities %+v", caps)
+	caps, err := json.Marshal(session.InitializeResult().Capabilities)
+	if err != nil || string(caps) != `{"tools":{}}` {
+		t.Errorf("capabilities %s %v", caps, err)
 	}
 }
 
@@ -214,12 +220,12 @@ func TestRefusedCalls(t *testing.T) {
 		want string
 	}{
 		"no stamp":   {args(), "plugin is not active"},
-		"no harness": {func() map[string]any { a := args(); a["_fw_session"] = "s1"; return a }(), "plugin is not active"},
-		"sub-agent":  {func() map[string]any { a := stamped(args()); a["_fw_agent"] = "a1"; return a }(), "main agent owns the plan"},
-		"unknown":    {func() map[string]any { a := stamped(args()); a["_fw_session"] = "s9"; return a }(), "does not know this session"},
+		"no harness": {with(args(), "_fw_session", "s1"), "plugin is not active"},
+		"sub-agent":  {with(stamped(args()), "_fw_agent", "a1"), "main agent owns the plan"},
+		"unknown":    {with(stamped(args()), "_fw_session", "s9"), "does not know this session"},
 		"bad type":   {stamped(map[string]any{"goal": 5}), "goal"},
 		"no items":   {stamped(map[string]any{"goal": "g"}), "at least one item"},
-		"bad stamp":  {func() map[string]any { a := stamped(args()); a["_fw_agent"] = 7; return a }(), "_fw_agent"},
+		"bad stamp":  {with(stamped(args()), "_fw_agent", 7), "_fw_agent"},
 	} {
 		text, isError := call(t, session, "plan_set", tc.args)
 		if !isError || !strings.Contains(text, tc.want) {
@@ -260,8 +266,14 @@ func TestInternalErrorStaysInside(t *testing.T) {
 	}
 }
 
+type response struct {
+	status int
+	header http.Header
+	body   string
+}
+
 // post sends one raw request the way a client behind a proxy would.
-func (s *server) post(t *testing.T, key, body string, mutate ...func(*http.Request)) (*http.Response, string) {
+func (s *server) post(t *testing.T, key, body string, mutate ...func(*http.Request)) response {
 	t.Helper()
 	req, err := http.NewRequest(http.MethodPost, s.url, strings.NewReader(body))
 	if err != nil {
@@ -283,7 +295,7 @@ func (s *server) post(t *testing.T, key, body string, mutate ...func(*http.Reque
 		t.Fatal(err)
 	}
 
-	return res, string(b)
+	return response{res.StatusCode, res.Header, string(b)}
 }
 
 // fleetwork-client doctor checks the key and compares versions with this.
@@ -291,7 +303,7 @@ func TestInitialize(t *testing.T) {
 	s := newServer(t)
 	_, key := s.machine(t, "one")
 	for _, version := range []string{"2025-03-26", "2025-06-18", "2025-11-25"} {
-		res, body := s.post(t, key, `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"`+version+
+		res := s.post(t, key, `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"`+version+
 			`","capabilities":{},"clientInfo":{"name":"doctor","version":"0.1.0"}}}`)
 		var reply struct {
 			Result struct {
@@ -299,12 +311,12 @@ func TestInitialize(t *testing.T) {
 				ServerInfo      mcp.Implementation `json:"serverInfo"`
 			} `json:"result"`
 		}
-		if err := json.Unmarshal([]byte(body), &reply); err != nil {
-			t.Fatalf("%s: %v in %q", version, err, body)
+		if err := json.Unmarshal([]byte(res.body), &reply); err != nil {
+			t.Fatalf("%s: %v in %q", version, err, res.body)
 		}
-		if res.StatusCode != http.StatusOK || res.Header.Get("Content-Type") != "application/json" ||
-			res.Header.Get("Mcp-Session-Id") != "" {
-			t.Errorf("%s: status %d, headers %v", version, res.StatusCode, res.Header)
+		if res.status != http.StatusOK || res.header.Get("Content-Type") != "application/json" ||
+			res.header.Get("Mcp-Session-Id") != "" {
+			t.Errorf("%s: status %d, headers %v", version, res.status, res.header)
 		}
 		info := reply.Result.ServerInfo
 		if info.Name != "fleetwork" || info.Version != buildinfo.Version || reply.Result.ProtocolVersion != version {
@@ -318,7 +330,7 @@ func TestInitialize(t *testing.T) {
 func TestStatelessBehindProxy(t *testing.T) {
 	s := newServer(t)
 	_, key := s.machine(t, "one")
-	res, body := s.post(t, key,
+	res := s.post(t, key,
 		`{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"plan_set","arguments":`+
 			`{"goal":"g","items":[{"text":"a"}],"_fw_session":"s1","_fw_harness":"claude"}}}`,
 		func(r *http.Request) {
@@ -327,15 +339,15 @@ func TestStatelessBehindProxy(t *testing.T) {
 			r.Header.Set("Sec-Fetch-Site", "cross-site")
 			r.Header.Set("X-Forwarded-For", "203.0.113.5")
 		})
-	if res.StatusCode != http.StatusOK || !strings.Contains(body, "0/1 done") {
-		t.Errorf("status %d, %q", res.StatusCode, body)
+	if res.status != http.StatusOK || !strings.Contains(res.body, "0/1 done") {
+		t.Errorf("status %d, %q", res.status, res.body)
 	}
 }
 
 func TestNeedsKey(t *testing.T) {
 	s := newServer(t)
-	if res, _ := s.post(t, "nonsense", `{"jsonrpc":"2.0","id":1,"method":"tools/list"}`); res.StatusCode != http.StatusUnauthorized {
-		t.Errorf("status %d", res.StatusCode)
+	if res := s.post(t, "nonsense", `{"jsonrpc":"2.0","id":1,"method":"tools/list"}`); res.status != http.StatusUnauthorized {
+		t.Errorf("status %d", res.status)
 	}
 }
 
