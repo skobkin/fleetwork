@@ -180,14 +180,24 @@ func TestStopListAndOrder(t *testing.T) {
 	r.apply(hookproto.EventStop, listed(0), old)
 	r.wantRunning("a1")
 
-	// One that ended after the stop was sent stays ended.
+	// One that ended after the stop was sent stays ended, and its report is
+	// awaited.
 	r = in(t, StateWorking)
 	r.apply(hookproto.EventSubagentStart, agent("a1"))
 	old = sentAt(r.client())
 	r.apply(hookproto.EventSubagentStop, agent("a1"))
 	r.apply(hookproto.EventStop, listed(1, "a1"), old)
 	r.wantRunning()
+	r.want(StateWorking)
+	if r.s.TurnDone {
+		t.Error("done before the report")
+	}
+	r.apply(hookproto.EventUserPromptSubmit, report())
+	r.apply(hookproto.EventStop, listed(0))
 	r.want(StateIdle)
+	if !Finished(r.s) {
+		t.Error("not finished after the report")
+	}
 
 	// One that ended before is running again.
 	r = in(t, StateWorking)

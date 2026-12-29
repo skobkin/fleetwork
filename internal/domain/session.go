@@ -537,8 +537,8 @@ func (t *transition) stop(e hookproto.Event) string {
 
 		return stopText(list)
 	}
-	s.TurnDone = true
-	if s.BackgroundTasks > 0 || s.running() {
+	s.TurnDone = !t.awaited
+	if s.BackgroundTasks > 0 || s.running() || t.awaited {
 		s.State = StateWorking
 	} else {
 		s.State = StateIdle
@@ -568,9 +568,11 @@ func (t *transition) takeList(e hookproto.Event) int {
 			t.addSubagent(id, "")
 			a = s.subagent(id)
 		}
-		// One that ended after the stop was sent stays ended.
 		if a.EndedAt == nil || a.EndedClientAt.Before(e.At) {
 			a.EndedAt, a.LastEventAt = nil, t.now
+		} else {
+			// It ended after the stop was sent: its report is still to come.
+			t.awaited = true
 		}
 		a.Listed = true
 	}
