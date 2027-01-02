@@ -1223,8 +1223,9 @@ header .home {
   }
 }
 
-/* Two rows: name, connection, theme and sign-out, then the pages. */
-@media (width <= 44rem) {
+/* Two rows: name, connection, theme and sign-out, then the pages, which don't
+   fit beside the rest any more. */
+@media (width <= 47rem) {
   header {
     display: grid;
     grid-template-columns: auto minmax(0, 1fr) auto auto;
