@@ -3,6 +3,25 @@
 What needs your attention when you update, newest first. The update steps
 themselves are in [README.md](README.md#updating).
 
+## 0.3.0 (2027-01-02)
+
+### Steps
+
+1. Back up the database. Version 0.3.0 changes it, and 0.2.x can't open it
+   afterwards: going back needs a backup from before the update.
+2. Update the server. This version asks for no client or plugin update.
+
+### API changes
+
+- Apps can read `/api/v1/me`, the two session endpoints and `/api/v1/ws` with an
+  API token, which you create on the new Apps page. See
+  [README.md](README.md#apps-and-the-api), also for the compatibility rule.
+- `/api/v1/tokens` is new. It lists, creates and revokes these tokens, and needs
+  the login.
+- Responses under `/api/v1` may gain fields: their schemas in the OpenAPI
+  document no longer say `additionalProperties: false`. Generate a strict client
+  again from the new document.
+
 ## 0.2.0 (2026-12-30)
 
 ### Steps
