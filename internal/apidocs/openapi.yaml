@@ -435,6 +435,20 @@ components:
         items: {type: array, items: {$ref: '#/components/schemas/Item'}}
     TimelineEvent:
       type: object
+      description: |-
+        One entry of a session's timeline. The values of `data` are strings.
+        More kinds and keys may come.
+
+        - `session_started`: `source`, which may be empty
+        - `state`: `from`, `to`, and `finished` (`true`) if the session is finished
+        - `subagent_started`: `id`, `type`
+        - `subagent_ended`: `id`
+        - `plan_created`: `plan`, `goal`
+        - `plan_revised`: `plan`, and `reason` (may be empty) or `goal`
+        - `item`: `id`, `status`
+        - `item_added`: `id`
+        - `reminded`: no data
+        - `stop_blocked`: `ids`, separated by commas
       required: [id, at, kind, data]
       properties:
         id: {type: integer, format: int64}
@@ -574,6 +588,14 @@ components:
         server_version: {type: string, description: an older client updates itself to this version}
     WSMessage:
       type: object
+      description: |-
+        Which fields come with `type`:
+
+        - `snapshot`: `server_time`, `sessions` (all active ones)
+        - `session`: `server_time`, `session` (new or changed)
+        - `session_removed`: `id` (ended or deleted)
+        - `machines_changed`: none
+        - `ping`: `server_time`
       required: [type]
       properties:
         type: {type: string, enum: [snapshot, session, session_removed, machines_changed, ping]}

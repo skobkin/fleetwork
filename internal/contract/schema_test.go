@@ -3,6 +3,9 @@ package contract
 import (
 	"encoding/json"
 	"fmt"
+	"go/ast"
+	"go/parser"
+	"go/token"
 	"os"
 	"slices"
 	"strings"
@@ -77,6 +80,41 @@ func TestOpenAPIHasNoEmptyKeys(t *testing.T) {
 		}
 	}
 	walk(doc, "openapi")
+}
+
+// The document names the timeline's event kinds, so a new one must be added.
+func TestOpenAPINamesEveryEventKind(t *testing.T) {
+	data, err := os.ReadFile("../apidocs/openapi.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var doc struct {
+		Components struct {
+			Schemas map[string]schema `yaml:"schemas"`
+		} `yaml:"components"`
+	}
+	if err := yaml.Unmarshal(data, &doc); err != nil {
+		t.Fatal(err)
+	}
+	description, _ := doc.Components.Schemas["TimelineEvent"]["description"].(string)
+	source, err := parser.ParseFile(token.NewFileSet(), "../domain/session.go", nil, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := 0
+	for name, object := range source.Scope.Objects {
+		if object.Kind != ast.Con || !strings.HasPrefix(name, "Change") {
+			continue
+		}
+		found++
+		value := object.Decl.(*ast.ValueSpec).Values[0].(*ast.BasicLit).Value
+		if !strings.Contains(description, "`"+strings.Trim(value, `"`)+"`") {
+			t.Errorf("TimelineEvent doesn't name %s", value)
+		}
+	}
+	if found == 0 {
+		t.Error("no event kinds in the code")
+	}
 }
 
 // merge resolves $ref and allOf into one schema.
