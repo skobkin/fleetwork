@@ -179,3 +179,17 @@ func MachineFrom(ctx context.Context) (id int64, ok bool) {
 
 	return id, ok
 }
+
+type apiTokenKey struct{}
+
+// WithAPIToken records which API token authenticated the request.
+func WithAPIToken(ctx context.Context, id int64) context.Context {
+	return context.WithValue(ctx, apiTokenKey{}, id)
+}
+
+// APITokenFrom returns the API token that authenticated the request.
+func APITokenFrom(ctx context.Context) (id int64, ok bool) {
+	id, ok = ctx.Value(apiTokenKey{}).(int64)
+
+	return id, ok
+}

@@ -194,6 +194,15 @@ func TestMachineContext(t *testing.T) {
 	}
 }
 
+func TestAPITokenContext(t *testing.T) {
+	if _, ok := APITokenFrom(WithMachine(context.Background(), 4)); ok {
+		t.Error("a machine taken for an app")
+	}
+	if id, ok := APITokenFrom(WithAPIToken(context.Background(), 5)); !ok || id != 5 {
+		t.Errorf("%d %v", id, ok)
+	}
+}
+
 func TestOpenAPIMatchesRouter(t *testing.T) {
 	data, err := os.ReadFile("../../apidocs/openapi.yaml")
 	if err != nil {
