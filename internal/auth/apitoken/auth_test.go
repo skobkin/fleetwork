@@ -27,6 +27,9 @@ type flaky struct {
 	read, write   error
 	panics        bool
 	reads, writes int
+	afterRead     func() // runs after a token is read
+	// hang makes a read wait until its context ends, and is told of each.
+	hang chan struct{}
 }
 
 func (f *flaky) broken(read, write error, panics bool) {
@@ -45,8 +48,14 @@ func (f *flaky) counts() (reads, writes int) {
 func (f *flaky) APITokenByPrefix(ctx context.Context, prefix string) (sqlite.APITokenKey, error) {
 	f.mu.Lock()
 	f.reads++
-	err, panics := f.read, f.panics
+	err, panics, hang, after := f.read, f.panics, f.hang, f.afterRead
 	f.mu.Unlock()
+	if hang != nil {
+		hang <- struct{}{}
+		<-ctx.Done()
+
+		return sqlite.APITokenKey{}, ctx.Err()
+	}
 	if panics {
 		panic("SECRET-VALUE")
 	}
@@ -54,7 +63,12 @@ func (f *flaky) APITokenByPrefix(ctx context.Context, prefix string) (sqlite.API
 		return sqlite.APITokenKey{}, err
 	}
 
-	return f.Store.APITokenByPrefix(ctx, prefix)
+	found, err := f.Store.APITokenByPrefix(ctx, prefix)
+	if after != nil {
+		after()
+	}
+
+	return found, err
 }
 
 func (f *flaky) TouchAPIToken(ctx context.Context, id int64, now time.Time) error {
@@ -364,6 +378,24 @@ func TestLastUse(t *testing.T) {
 	}
 }
 
+// An app may hang up at any moment; the use it made still counts.
+func TestLastUseOfADroppedRequest(t *testing.T) {
+	f := newFixture(t)
+	log := capture(t)
+	_, token := f.token("phone")
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	f.store.afterRead = cancel
+	f.request(ctx, token)
+	list, err := f.store.APITokens(t.Context())
+	if err != nil || list[0].LastUsedAt == nil || !list[0].LastUsedAt.Equal(f.now) {
+		t.Errorf("%+v %v", list, err)
+	}
+	if out := log.String(); strings.Contains(out, "level=ERROR") {
+		t.Errorf("log: %s", out)
+	}
+}
+
 func TestStoreFailureKeepsSecrets(t *testing.T) {
 	f := newFixture(t)
 	log := capture(t)
@@ -532,5 +564,57 @@ func TestCloseKeepsTheChannelsOpen(t *testing.T) {
 	case f.tick <- f.now:
 		t.Error("a watcher still runs")
 	case <-time.After(50 * time.Millisecond):
+	}
+}
+
+// A shutdown must not wait for a database that does not answer.
+func TestCloseCutsShortACheck(t *testing.T) {
+	for _, when := range []string{"at connect", "at a recheck"} {
+		t.Run(when, func(t *testing.T) {
+			f := newFixture(t)
+			log := capture(t)
+			_, token := f.token("phone")
+			r := f.request(t.Context(), token)
+			hang := make(chan struct{}, 1)
+			block := func() {
+				f.store.mu.Lock()
+				defer f.store.mu.Unlock()
+				f.store.hang = hang
+			}
+			connected := make(chan struct{})
+			if when == "at connect" {
+				block()
+			}
+			go func() {
+				defer close(connected)
+				f.auth.WatchRequest(r)
+			}()
+			if when == "at a recheck" {
+				await(t, connected)
+				f.waits()
+				block()
+				f.recheck()
+			}
+			select {
+			case <-hang:
+			case <-time.After(waitFor):
+				t.Fatal("the store was not asked")
+			}
+			done := make(chan struct{})
+			go func() {
+				defer close(done)
+				f.auth.Close()
+			}()
+			// Well below the store's own time limit.
+			select {
+			case <-done:
+			case <-time.After(2 * time.Second):
+				t.Fatal("Close waits for the store")
+			}
+			await(t, connected)
+			if out := log.String(); strings.Contains(out, "level=ERROR") {
+				t.Errorf("log: %s", out)
+			}
+		})
 	}
 }

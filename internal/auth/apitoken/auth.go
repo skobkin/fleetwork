@@ -113,7 +113,10 @@ func (a *Auth) serve(w http.ResponseWriter, r *http.Request, token string, next 
 		w.Header().Set("Retry-After", "1")
 		httpapi.WriteProblem(w, http.StatusTooManyRequests, "too many requests")
 	default:
-		a.use(ctx, found.ID, found.LastUsedAt)
+		// The use counts also if the app hangs up now.
+		record, done := context.WithTimeout(context.WithoutCancel(r.Context()), storeTimeout)
+		defer done()
+		a.use(record, found.ID, found.LastUsedAt)
 		of := identity{id: found.ID, prefix: found.Prefix, hash: found.Hash}
 		next.ServeHTTP(w, r.WithContext(context.WithValue(
 			httpapi.WithAPIToken(r.Context(), found.ID), identityKey{}, of)))
