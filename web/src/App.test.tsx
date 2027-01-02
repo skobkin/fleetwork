@@ -1679,7 +1679,6 @@ describe('apps', () => {
 
       return answer
     })
-    const snapshot = () => act(() => FakeSocket.last.send({ type: 'snapshot', server_time: at(), sessions: [] }))
     await snapshot()
     await waitFor(() => expect(held).toBe(true))
     replies['GET /api/v1/tokens'] = () => [200, { tokens: apiTokens.tokens.slice(1) }]
@@ -1688,6 +1687,127 @@ describe('apps', () => {
     await act(() => release())
     await act(() => new Promise((r) => setTimeout(r, 20)))
     expect(screen.queryByRole('heading', { name: 'phone' })).toBeNull()
+  })
+
+  const snapshot = () => act(() => FakeSocket.last.send({ type: 'snapshot', server_time: at(), sessions: [] }))
+  const settle = () => act(() => new Promise((r) => setTimeout(r, 20)))
+
+  /** Holds back the answer to the next list request, as the list was when it was asked for. */
+  function holdList(): { held: () => boolean; release: () => void; fail: () => void } {
+    let release = (): void => {}
+    let fail = (): void => {}
+    let held = false
+    intercept('GET /api/v1/tokens', (answer) => {
+      if (held) {
+        return Promise.resolve(answer)
+      }
+      held = true
+
+      return new Promise((resolve, reject) => {
+        release = () => resolve(answer)
+        fail = () => reject(new TypeError('network'))
+      })
+    })
+
+    return { held: () => held, release: () => release(), fail: () => fail() }
+  }
+
+  it('hides the secret of a token that was revoked elsewhere', async () => {
+    revocable()
+    await openApps()
+    await add()
+    await screen.findByText(secret)
+    replies['DELETE /api/v1/tokens/3']!()
+    await snapshot()
+    await waitFor(() => expect(shown()).toBeNull())
+  })
+
+  it('keeps a new secret when a list asked for before it comes back without the token', async () => {
+    replies['GET /api/v1/tokens'] = () => [200, { tokens: apiTokens.tokens.slice(0, 1) }]
+    await openApps()
+    const old = holdList()
+    await snapshot()
+    await waitFor(() => expect(old.held()).toBe(true))
+    // The list after the creation fails, so that only the old one arrives.
+    replies['GET /api/v1/tokens'] = () => [500, {}]
+    await add()
+    await screen.findByText(secret)
+    await act(() => old.release())
+    await settle()
+    expect(shown()).not.toBeNull()
+  })
+
+  it('drops a revoked token and its secret also when the list cannot be loaded', async () => {
+    revocable()
+    await openApps()
+    await add()
+    await screen.findByText(secret)
+    replies['GET /api/v1/tokens'] = () => [500, { detail: 'internal error' }]
+    await revoke('tablet')
+    await waitFor(() => expect(screen.queryByRole('heading', { name: 'tablet' })).toBeNull())
+    expect(shown()).toBeNull()
+  })
+
+  it('does not bring a revoked token back by an older answer', async () => {
+    revocable()
+    await openApps()
+    const old = holdList()
+    await snapshot()
+    await waitFor(() => expect(old.held()).toBe(true))
+    // The list after the revocation fails, so that only the old one arrives.
+    replies['GET /api/v1/tokens'] = () => [500, { detail: 'internal error' }]
+    await revoke('phone')
+    await screen.findByRole('alert')
+    await act(() => old.release())
+    await settle()
+    expect(screen.queryByRole('heading', { name: 'phone' })).toBeNull()
+  })
+
+  it('says nothing of an older list request that fails late', async () => {
+    await openApps()
+    const old = holdList()
+    await snapshot()
+    await waitFor(() => expect(old.held()).toBe(true))
+    await snapshot()
+    await settle()
+    await act(() => old.fail())
+    await settle()
+    expect(screen.queryByRole('alert')).toBeNull()
+  })
+
+  it('moves the focus without waiting for the list after a revocation', async () => {
+    revocable()
+    await openApps()
+    hangOn('/api/v1/tokens')
+    await revoke('phone')
+    await focused(() => rowOf('tablet'))
+  })
+
+  it('leaves the focus where it has been taken to during a revocation', async () => {
+    revocable()
+    await openApps()
+    let release = (): void => {}
+    intercept('DELETE /api/v1/tokens/1', async (answer) => {
+      await new Promise<void>((r) => (release = r))
+
+      return answer
+    })
+    await revoke('phone')
+    await waitFor(() => expect(calls).toContain('DELETE /api/v1/tokens/1'))
+    const input = screen.getByLabelText('App name')
+    input.focus()
+    await act(() => release())
+    await waitFor(() => expect(screen.queryByRole('heading', { name: 'phone' })).toBeNull())
+    await settle()
+    expect(document.activeElement).toBe(input)
+  })
+
+  it('sends the name without the spaces around it', async () => {
+    await openApps()
+    await add('  tablet ')
+    await screen.findByText(secret)
+    const post = vi.mocked(fetch).mock.calls.find(([, init]) => init?.method === 'POST')!
+    expect(post[1]!.body).toBe('{"name":"tablet"}')
   })
 
   it('loads the list again every minute and after a reconnect', async () => {
