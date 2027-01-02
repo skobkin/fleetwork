@@ -31,7 +31,7 @@ Findings that shaped the design:
 ## Design
 
 ### Model
-The **session** is the main entity; plans are an optional part of it. SQLite tables: `machines`, `sessions`, `plans`, `items`, `subagents`, `events` (append-only, feeds the timeline), `ui_sessions`.
+The **session** is the main entity; plans are an optional part of it. SQLite tables: `machines`, `sessions`, `plans`, `items`, `subagents`, `events` (append-only, feeds the timeline), `ui_sessions`, `api_tokens`.
 
 - **Session:** machine, harness, harness session ID, cwd, project, branch, model, state, timestamps. Unique per machine + harness + harness session ID, so one key can never touch or claim another machine's session. The cwd is where the session was started or last resumed, not where the agent has moved since, because the resume command goes there.
 - **Machine:** name and its current key (lookup prefix and hash). A machine outlives its key: replacing a leaked key keeps its sessions, plans and history. Revoking the key ends the machine's open sessions; history stays until retention removes it.
@@ -151,6 +151,7 @@ One plugin (`plugin/`) for both harnesses with the hooks and a short skill. Hook
 - **History:** ended sessions, deleted after `FW_RETENTION_DAYS` (default 30).
 - **Machines:** add a machine, replace or revoke its key, or delete it; shows last use and client version. See below.
 - **Deleting a machine** removes its row and, by cascade, its key, sessions and history, after a confirmation. Writes and sweeps under way count as revoked. Open pages drop the sessions at once.
+- **Apps:** add an app by name, see its token once, and revoke it after a confirmation. See [Apps](#apps).
 - **Logo:** in the header it leads to the overview.
 - **Installable app:** a web app manifest, icons (rounded, maskable and Apple touch) and theme colours let a phone install the interface. No service worker, so no offline mode and no notifications. The API page has a link back, as an installed app has no back button.
 - **Version notice:** the server writes its version into the page it serves (a `fleetwork-version` meta tag, which tells no more than the asset file names). The page compares it with the version the API reports, at load and again whenever the live connection comes up, and offers to reload if they differ; so it also notices that it is old itself, restored from the browser's cache or left on the login page over an update. A page without the tag, as under the development server, says nothing. It never reloads by itself, because a new key may be on screen.
@@ -194,13 +195,26 @@ Only `Bearer` is accepted. It is what the MCP specification uses; `token` is a G
 - One random 256-bit key per machine, replaceable, shown once (response marked `no-store`), managed on the Machines page. `fleetwork keys list|revoke` covers emergencies.
 - Stored as SHA-256 with a lookup prefix. Argon2 is for guessable passwords; on random keys it would only slow every hook event.
 - The server looks keys up on every request without caching, so revocation is immediate, even from the command line.
-- Machine keys work only on `/mcp` and `/hooks`; UI cookies work only on `/api`. Size and rate limits apply per key.
+- Machine keys work only on `/mcp` and `/hooks`; UI cookies and the tokens of [apps](#apps) work only under `/api`. Size and rate limits apply per key.
 - One key must not be able to fill the disk:
   - A session keeps its 20 newest archived plans and 1,000 newest timeline events; older ones are deleted, plans with their items.
   - A key gets 20 MB of plan tool arguments and 1,000 new sessions a day, as token buckets in memory: a full day's amount at once, refilled over a day, and full again after a restart. Over budget, the plan tools say so in one sentence, and an event that would register a session gets 422, like one over the limit of open sessions: a fault of that event, so the client holds nothing back. Existing sessions keep reporting.
   - What remains, measured: about 2.4 MB for a session filled with hostile hook events and about 8 bytes stored per byte of plan arguments, so about 2.6 GB a day per key, kept for the retention time.
 - Session IDs must match a strict character set, and paths must be absolute without control characters. The resume command is also shell-quoted, since you paste it into a terminal.
 - Invisible format characters (Unicode category Cf, among them the bidirectional controls) are removed from plan texts, project and branch, and refused in machine names. A cwd with one is refused like a cwd with control characters, so no resume command is ever offered for it. The zero width joiner and non-joiner are kept, because languages and emoji need them.
+
+#### Apps
+A native app reads the sessions with an API token: `fwa_<prefix>_<secret>`, stored like a machine key, shown once and created on the Apps page.
+
+- **Own tokens:** a machine key would let every agent machine read all sessions, and revoking it ends that machine's sessions. With the password, an app would hold the master secret, have full access and be signed out after 30 days.
+- **Read-only:** a token opens `GET /api/v1/me`, `/sessions`, `/sessions/{id}` and `/ws`, which is all an app needs to show sessions. Everything else, the tokens and the API docs included, needs the login.
+- **Which check:** one `Authorization` header with `Bearer` and an `fwa_` value means the token alone decides, with no fallback to the cookie. Any other request goes the cookie's way, so a proxy that adds its own `Authorization` header breaks nothing.
+- **No Origin check** with a token: another site can make a browser send the cookie, but not the header. There is no CORS, so apps connect from native code.
+- **Revoking** deletes the token. Requests fail at once. Open sockets close with 4401: at once from the web interface, within 30 s from `fleetwork tokens revoke`. An app may discard its token on that, so a database that can't be read or a shutdown never sends it.
+- **Password change:** tokens stay valid until revoked, as machine keys do.
+- **Rate and use:** each token has the machine keys' rate. Its last use is written at most once a minute, an open socket counts, and a failed write doesn't fail the request.
+- **Left out:** expiry, scopes, replacing a token and a token in the URL. Revoking and adding covers replacement, and URLs end up in logs.
+- **Compatibility:** releases may add to what a token can reach, so response schemas are open; apps ignore what they don't know. Before 1.0 a release may also remove or change things and lists that in `UPGRADE.md`, because the API is too young to freeze. README states the rule.
 
 ## Stack and practices
 
@@ -219,7 +233,7 @@ Go server binary with an embedded Preact + Zustand frontend, `modernc.org/sqlite
 - **Licence:** MIT. `magnetico-web` is AGPL, so its patterns are followed without copying code.
 
 ```
-cmd/fleetwork/               serve, keys list|revoke, hash-password
+cmd/fleetwork/               serve, keys list|revoke, tokens list|revoke, hash-password
 cmd/fleetwork-client/        configure, hook, doctor, update, version
 internal/config, domain/     settings; state machine, plan diff, badges
 internal/hookproto/          types shared by client and server
@@ -227,7 +241,7 @@ internal/hookclient/         allowlist, throttling, failure handling
 internal/persistence/sqlite/ migrations and queries
 internal/ingest/             hook events, enforcement replies
 internal/mcpserver/          plan_set, plan_update
-internal/auth/ui, auth/machinekey, clientip/  login and UI sessions; keys; limits
+internal/auth/ui, auth/machinekey, auth/apitoken, auth/bearer, clientip/  login; keys; app tokens; limits
 internal/api/http, api/ws/   REST under /api/v1, live hub
 internal/apidocs, frontend/  OpenAPI, embedded assets
 web/                         Preact app

@@ -13,7 +13,8 @@ It has three parts:
 - **Plugin:** the hooks and a short skill for Claude Code and Codex.
 
 Agents write their plans with two MCP tools, `plan_set` and `plan_update`, which
-the server offers at `/mcp`.
+the server offers at `/mcp`. Your own apps can read the sessions too, see
+[Apps and the API](#apps-and-the-api).
 
 The client runs on Linux and macOS (amd64 and arm64). The setup steps below were
 checked with Claude Code 2.1.358 and Codex CLI 0.173.0.
@@ -103,7 +104,8 @@ server gets a broken hash.
 
 Instead of the variable, `FW_PASSWORD_HASH_FILE` can name a mounted file that
 holds either the line or the bare hash, readable by uid 10001. Changing the
-password ends all browser sessions. Known devices stay remembered.
+password ends all browser sessions. Known devices stay remembered, and the
+[tokens of your apps](#apps-and-the-api) stay valid until you revoke them.
 
 ### Signing in
 
@@ -162,6 +164,16 @@ Revoking a key ends the machine's open sessions and keeps their history.
 "Delete machine" on the Machines page removes the machine, its key and all its
 sessions, the history included. It can't be undone.
 
+The [tokens of apps](#apps-and-the-api) have the same kind of commands:
+
+```sh
+docker compose exec fleetwork fleetwork tokens list
+docker compose exec fleetwork fleetwork tokens revoke <name or id>
+```
+
+A token revoked this way is refused at once, and its open connections close
+within 30 seconds.
+
 ## On your phone
 
 The web interface can be installed as an app: open it in the phone's browser and
@@ -175,6 +187,68 @@ choose "Install app" or "Add to Home Screen" in the browser's menu.
 - Some browsers only add a shortcut that opens in the browser.
 
 There are no notifications and no offline mode.
+
+## Apps and the API
+
+An app of your own can read your sessions with an API token. Add the app by name
+on the Apps page; its token, which starts with `fwa_`, is shown once. Revoke it
+there when you don't need it any more, or from the
+[server's command line](#machines-and-keys). A machine key doesn't work in its
+place.
+
+A token can only read these:
+
+- `GET /api/v1/sessions`: the active sessions, or ended ones with
+  `?scope=history`
+- `GET /api/v1/sessions/{id}`: one session with its plans, sub-agents and timeline
+- `GET /api/v1/me`: the server's version and settings
+- `GET /api/v1/ws`: live updates over a WebSocket
+
+Send it in the header `Authorization: Bearer YOUR_TOKEN`. For a try with `curl`,
+which here reads the header from standard input, so that the token shows up in no
+process list:
+
+```sh
+printf 'Authorization: Bearer %s\n' YOUR_TOKEN | curl -H @- https://fleetwork.example.com/api/v1/sessions
+```
+
+Requests must come from native code. JavaScript in a webview or on another site
+can't use a token: the server allows no cross-origin requests, and a browser's
+WebSocket can't send the header.
+
+The OpenAPI document describes all of this. Read it at `/api/` on your server, in
+a browser where you are signed in; a token doesn't open it.
+
+### Live updates
+
+The WebSocket first sends a `snapshot` of the active sessions, then the changes:
+`session` and `session_removed`. Ignore `machines_changed`, which is for the web
+interface. A `ping` arrives at least every 25 seconds. The server only listens to
+control frames and closes a connection that sends data. Reconnect after a lost
+connection; you get a new snapshot.
+
+### Errors
+
+- `401`: the token is not valid.
+- `429`: too many requests with this token. Wait as long as `Retry-After` says.
+- Close code `4401` on the WebSocket: call `/api/v1/me`, and discard the token
+  only if that answers `401`.
+
+### Compatibility
+
+This covers what a token can reach: the endpoints above and the messages of the
+WebSocket.
+
+- Any release may add endpoints, optional parameters, response fields, enum
+  values, WebSocket message types and event kinds. Apps must ignore what they
+  don't know, and show a session with an unknown `state` rather than drop it.
+- Before 1.0, a 0.x release may also remove or change things.
+  [UPGRADE.md](UPGRADE.md) lists every such change under "API changes".
+  `version` in `/api/v1/me` tells an app which server it talks to.
+- What holds from 1.0 on is decided then. The other endpoints, `/hooks` and
+  `/mcp` carry no promise to apps.
+
+The token is opaque: don't rely on its form.
 
 ## Installing on a machine
 
