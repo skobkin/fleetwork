@@ -6,12 +6,9 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
-	"strings"
-	"sync"
 	"time"
 
-	"golang.org/x/time/rate"
-
+	"fleetwork/internal/auth/bearer"
 	"fleetwork/internal/persistence/sqlite"
 )
 
@@ -32,28 +29,25 @@ type Config struct {
 	Burst     int
 }
 
-const (
-	unauthorized = "a valid machine key is required"
-	bearer       = "Bearer"
-)
+const unauthorized = "a valid machine key is required"
 
 // Require lets only requests with the current key of a machine pass, within
 // the machine's rate. The key is looked up every time, so revocation is
 // immediate. Every refused key gets the same answer.
 func Require(cfg Config) func(http.Handler) http.Handler {
-	limits := &limiters{rate: rate.Limit(cfg.PerSecond), burst: cfg.Burst, byMachine: map[int64]*rate.Limiter{}}
+	limits := bearer.NewLimiter(cfg.PerSecond, cfg.Burst)
 
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			id, hash, err := authenticate(r, cfg.Store)
 			switch {
 			case errors.Is(err, sqlite.ErrNotFound):
-				w.Header().Set("WWW-Authenticate", bearer)
+				w.Header().Set("WWW-Authenticate", bearer.Challenge)
 				cfg.Refuse(w, http.StatusUnauthorized, unauthorized)
 			case err != nil:
 				slog.ErrorContext(r.Context(), "look up machine key", "error", err)
 				cfg.Refuse(w, http.StatusInternalServerError, "the key could not be checked")
-			case !limits.allow(id, cfg.Clock()):
+			case !limits.Allow(id, cfg.Clock()):
 				w.Header().Set("Retry-After", "1")
 				cfg.Refuse(w, http.StatusTooManyRequests, "too many requests")
 			default:
@@ -67,12 +61,8 @@ func Require(cfg Config) func(http.Handler) http.Handler {
 // authenticate returns the machine and hash of the request's key, and
 // sqlite.ErrNotFound for any key that is not a machine's.
 func authenticate(r *http.Request, store Lookup) (id int64, hash [32]byte, err error) {
-	headers := r.Header.Values("Authorization")
-	if len(headers) != 1 {
-		return 0, hash, sqlite.ErrNotFound
-	}
-	scheme, key, found := strings.Cut(headers[0], " ")
-	if !found || !strings.EqualFold(scheme, bearer) {
+	key, ok := bearer.FromHeader(r.Header)
+	if !ok {
 		return 0, hash, sqlite.ErrNotFound
 	}
 	prefix, hash, ok := Split(key)
@@ -88,25 +78,4 @@ func authenticate(r *http.Request, store Lookup) (id int64, hash [32]byte, err e
 	}
 
 	return m.ID, hash, nil
-}
-
-// limiters holds one token bucket per machine that has authenticated.
-type limiters struct {
-	rate  rate.Limit
-	burst int
-
-	mu        sync.Mutex
-	byMachine map[int64]*rate.Limiter
-}
-
-func (l *limiters) allow(machineID int64, now time.Time) bool {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	limiter := l.byMachine[machineID]
-	if limiter == nil {
-		limiter = rate.NewLimiter(l.rate, l.burst)
-		l.byMachine[machineID] = limiter
-	}
-
-	return limiter.AllowN(now, 1)
 }
