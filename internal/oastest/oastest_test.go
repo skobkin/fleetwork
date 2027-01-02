@@ -17,6 +17,14 @@ paths:
           content:
             application/json:
               schema: {$ref: '#/components/schemas/A'}
+        '201':
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Open'}
+        '202':
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Both'}
         '204': {description: none}
         '404': {$ref: '#/components/responses/Problem'}
 components:
@@ -32,6 +40,24 @@ components:
       required: [at]
       properties:
         at: {type: string, format: date-time}
+    Open:
+      type: object
+      required: [in]
+      properties:
+        in:
+          type: object
+          properties:
+            at: {type: string}
+    Base:
+      type: object
+      properties:
+        at: {type: string}
+    Both:
+      allOf:
+        - {$ref: '#/components/schemas/Base'}
+        - type: object
+          properties:
+            more: {type: string}
 `
 
 // The checker must reject what the document does not allow, or the API tests
@@ -44,6 +70,9 @@ func TestCheck(t *testing.T) {
 	spec.Check(t, "GET", "/a/{id}", 200, jsonType, good)
 	spec.Check(t, "GET", "/a/{id}", 404, problem, good)
 	spec.Check(t, "GET", "/a/{id}", 204, http.Header{}, nil)
+	spec.Check(t, "GET", "/a/{id}", 201, jsonType, []byte(`{"in":{"at":"x"}}`))
+	// The parts of an allOf stay open, or they would refuse each other's fields.
+	spec.Check(t, "GET", "/a/{id}", 202, jsonType, []byte(`{"at":"x","more":"y"}`))
 
 	for name, c := range map[string]struct {
 		path   string
@@ -58,7 +87,10 @@ func TestCheck(t *testing.T) {
 		"extra":   {"/a/{id}", 200, jsonType, `{"at":"2026-01-01T00:00:00Z","x":1}`},
 		"format":  {"/a/{id}", 200, jsonType, `{"at":"yesterday"}`},
 		"ref":     {"/a/{id}", 404, problem, `{}`},
-		"body":    {"/a/{id}", 204, jsonType, `{}`},
+		// Apps must accept new fields, but the server's tests must see them.
+		"undeclared": {"/a/{id}", 201, jsonType, `{"in":{},"x":1}`},
+		"nested":     {"/a/{id}", 201, jsonType, `{"in":{"x":1}}`},
+		"body":       {"/a/{id}", 204, jsonType, `{}`},
 	} {
 		probe := &testing.T{}
 		done := make(chan struct{})

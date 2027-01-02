@@ -254,14 +254,12 @@ components:
   schemas:
     MachineRef:
       type: object
-      additionalProperties: false
       required: [id, name]
       properties:
         id: {type: integer, format: int64}
         name: {type: string}
     Counts:
       type: object
-      additionalProperties: false
       required: [total, done, in_progress, blocked, pending, cancelled]
       properties:
         total: {type: integer, format: int64}
@@ -272,14 +270,12 @@ components:
         cancelled: {type: integer, format: int64}
     Tool:
       type: object
-      additionalProperties: false
       required: [name, started_at]
       properties:
         name: {type: string}
         started_at: {type: string, format: date-time}
     Subagent:
       type: object
-      additionalProperties: false
       required: [id, type, started_at, ended_at]
       properties:
         id: {type: string}
@@ -321,7 +317,6 @@ components:
         ended_at: {type: [string, 'null'], format: date-time}
     SummaryItem:
       type: object
-      additionalProperties: false
       required: [id, text, status, kind, status_at, started_at]
       properties:
         id: {type: string}
@@ -332,7 +327,6 @@ components:
         started_at: {type: [string, 'null'], format: date-time, description: when the item was first started}
     Item:
       type: object
-      additionalProperties: false
       required: [id, text, status, kind, note, created_at, changed_at, status_at, started_at, finished_at]
       properties:
         id: {type: string}
@@ -347,7 +341,6 @@ components:
         finished_at: {type: [string, 'null'], format: date-time}
     Plan:
       type: object
-      additionalProperties: false
       required: [id, goal, reason, revision, status, created_at, archived_at, items]
       properties:
         id: {type: integer, format: int64}
@@ -360,7 +353,6 @@ components:
         items: {type: array, items: {$ref: '#/components/schemas/Item'}}
     TimelineEvent:
       type: object
-      additionalProperties: false
       required: [id, at, kind, data]
       properties:
         id: {type: integer, format: int64}
@@ -378,7 +370,6 @@ components:
             events: {type: array, items: {$ref: '#/components/schemas/TimelineEvent'}}
     Machine:
       type: object
-      additionalProperties: false
       required: [id, name, key_prefix, created_at, last_used_at, revoked_at, client_version, client_outdated, open_sessions]
       properties:
         id: {type: integer, format: int64}
@@ -392,7 +383,6 @@ components:
         open_sessions: {type: integer, format: int64}
     Me:
       type: object
-      additionalProperties: false
       required: [version, public_url, retention_days]
       properties:
         version: {type: string}
@@ -400,20 +390,17 @@ components:
         retention_days: {type: integer, format: int64}
     SessionList:
       type: object
-      additionalProperties: false
       required: [sessions, next_before]
       properties:
         sessions: {type: array, items: {$ref: '#/components/schemas/Summary'}}
         next_before: {type: [integer, 'null'], format: int64}
     MachineList:
       type: object
-      additionalProperties: false
       required: [machines]
       properties:
         machines: {type: array, items: {$ref: '#/components/schemas/Machine'}}
     MachineKey:
       type: object
-      additionalProperties: false
       required: [machine, key]
       properties:
         machine: {$ref: '#/components/schemas/Machine'}
@@ -432,7 +419,6 @@ components:
         name: {type: string, minLength: 1, maxLength: 100}
     Problem:
       type: object
-      additionalProperties: false
       required: [type, title, status, detail]
       properties:
         type: {type: string}
@@ -480,7 +466,6 @@ components:
         server_version: {type: string, description: an older client updates itself to this version}
     WSMessage:
       type: object
-      additionalProperties: false
       required: [type]
       properties:
         type: {type: string, enum: [snapshot, session, session_removed, machines_changed, ping]}

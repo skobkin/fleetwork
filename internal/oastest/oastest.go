@@ -3,7 +3,9 @@
 //
 // A response passes only if the operation documents its status and media type,
 // a JSON body matches the schema and a response without documented content has
-// no body.
+// no body. An object schema with properties allows no others, even if the
+// document leaves it open for its readers; the parts of an allOf stay as they
+// are.
 package oastest
 
 import (
@@ -11,6 +13,7 @@ import (
 	"encoding/json"
 	"mime"
 	"net/http"
+	"reflect"
 	"slices"
 	"strconv"
 	"strings"
@@ -44,6 +47,7 @@ func Load(t *testing.T, document []byte) *Spec {
 	if err != nil {
 		t.Fatal(err)
 	}
+	closeObjects(doc, allOfParts(doc))
 	c := jsonschema.NewCompiler()
 	c.AssertFormat()
 	if err := c.AddResource(docURL, doc); err != nil {
@@ -51,6 +55,60 @@ func Load(t *testing.T, document []byte) *Spec {
 	}
 
 	return &Spec{doc: doc, compiler: c}
+}
+
+// walk calls visit for every object of the document.
+func walk(v any, visit func(map[string]any)) {
+	switch v := v.(type) {
+	case map[string]any:
+		visit(v)
+		for _, item := range v {
+			walk(item, visit)
+		}
+	case []any:
+		for _, item := range v {
+			walk(item, visit)
+		}
+	}
+}
+
+// allOfParts are the schemas used in an allOf: the inline ones by their
+// address, the others by their reference.
+func allOfParts(doc any) map[any]bool {
+	parts := map[any]bool{}
+	walk(doc, func(m map[string]any) {
+		all, _ := m["allOf"].([]any)
+		for _, part := range all {
+			if p, ok := part.(map[string]any); ok {
+				parts[reflect.ValueOf(p).Pointer()] = true
+				if ref, ok := p["$ref"].(string); ok {
+					parts[ref] = true
+				}
+			}
+		}
+	})
+
+	return parts
+}
+
+// closeObjects forbids further properties wherever a schema names some and
+// doesn't say otherwise.
+func closeObjects(doc any, open map[any]bool) {
+	root, _ := doc.(map[string]any)
+	components, _ := root["components"].(map[string]any)
+	schemas, _ := components["schemas"].(map[string]any)
+	for name, schema := range schemas {
+		if m, ok := schema.(map[string]any); ok && open["#/components/schemas/"+name] {
+			open[reflect.ValueOf(m).Pointer()] = true
+		}
+	}
+	walk(doc, func(m map[string]any) {
+		_, named := m["properties"].(map[string]any)
+		_, said := m["additionalProperties"]
+		if named && !said && !open[reflect.ValueOf(m).Pointer()] {
+			m["additionalProperties"] = false
+		}
+	})
 }
 
 // node follows the keys from the document's root, and any $ref on the way. It
