@@ -12,7 +12,10 @@ import (
 // Deps are the handlers and authentication of the routes. A nil handler answers
 // 501, and so does a protected route whose authentication is nil.
 type Deps struct {
-	RequireUI      func(http.Handler) http.Handler
+	RequireUI func(http.Handler) http.Handler
+	// RequireReader guards what apps may read: it lets in an API token, and
+	// otherwise asks for what RequireUI asks.
+	RequireReader  func(http.Handler) http.Handler
 	RequireMachine func(http.Handler) http.Handler
 
 	Login    http.Handler
@@ -37,6 +40,7 @@ type access int
 const (
 	public access = iota
 	user
+	reader // the user, or an app with an API token
 	machine
 )
 
@@ -54,15 +58,18 @@ var routes = []struct {
 	{"POST /mcp", machine, func(d Deps) http.Handler { return d.MCP }},
 	{"POST /api/v1/login", public, func(d Deps) http.Handler { return d.Login }},
 	{"POST /api/v1/logout", user, func(d Deps) http.Handler { return d.Logout }},
-	{"GET /api/v1/me", user, func(d Deps) http.Handler { return d.API }},
-	{"GET /api/v1/sessions", user, func(d Deps) http.Handler { return d.API }},
-	{"GET /api/v1/sessions/{id}", user, func(d Deps) http.Handler { return d.API }},
+	{"GET /api/v1/me", reader, func(d Deps) http.Handler { return d.API }},
+	{"GET /api/v1/sessions", reader, func(d Deps) http.Handler { return d.API }},
+	{"GET /api/v1/sessions/{id}", reader, func(d Deps) http.Handler { return d.API }},
 	{"GET /api/v1/machines", user, func(d Deps) http.Handler { return d.API }},
 	{"POST /api/v1/machines", user, func(d Deps) http.Handler { return d.API }},
 	{"POST /api/v1/machines/{id}/key", user, func(d Deps) http.Handler { return d.API }},
 	{"DELETE /api/v1/machines/{id}/key", user, func(d Deps) http.Handler { return d.API }},
 	{"DELETE /api/v1/machines/{id}", user, func(d Deps) http.Handler { return d.API }},
-	{"GET /api/v1/ws", user, func(d Deps) http.Handler { return d.WS }},
+	{"GET /api/v1/ws", reader, func(d Deps) http.Handler { return d.WS }},
+	{"GET /api/v1/tokens", user, func(d Deps) http.Handler { return d.API }},
+	{"POST /api/v1/tokens", user, func(d Deps) http.Handler { return d.API }},
+	{"DELETE /api/v1/tokens/{id}", user, func(d Deps) http.Handler { return d.API }},
 	{"GET /api/{$}", user, func(d Deps) http.Handler { return d.Docs }},
 	{"GET /api/v1/openapi.yaml", user, func(d Deps) http.Handler { return d.Docs }},
 	{docsAssets, user, func(d Deps) http.Handler { return d.Docs }},
@@ -77,6 +84,8 @@ func NewRouter(d Deps) http.Handler {
 		switch r.access {
 		case user:
 			require = d.RequireUI
+		case reader:
+			require = d.RequireReader
 		case machine:
 			require = d.RequireMachine
 		}

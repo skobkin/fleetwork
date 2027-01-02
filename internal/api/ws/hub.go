@@ -20,8 +20,9 @@ import (
 	"fleetwork/internal/persistence/sqlite"
 )
 
-// CloseSignedOut is the close code of a connection whose UI session has ended:
-// the browser should show the login page instead of reconnecting.
+// CloseSignedOut is the close code of a connection whose UI session has ended or
+// whose API token is revoked: the browser should show the login page, and an app
+// check its token, instead of reconnecting.
 const CloseSignedOut websocket.StatusCode = 4401
 
 const (
@@ -73,8 +74,8 @@ type Hub struct {
 }
 
 // NewHub returns a hub. origin is the public URL of the interface, and watch
-// returns a channel that is closed when the request's UI session ends:
-// ui.Auth.WatchRequest. The handler must sit behind the UI authentication.
+// returns a channel that is closed when what let the request in ends: a UI
+// session or an API token. The handler must sit behind that authentication.
 func NewHub(
 	store Store, origin string, watch func(*http.Request) <-chan struct{}, clock func() time.Time,
 ) *Hub {
@@ -92,13 +93,16 @@ func newTicker(d time.Duration) (<-chan time.Time, func()) {
 
 // ServeHTTP is GET /api/v1/ws.
 func (h *Hub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	if origin := r.Header.Values("Origin"); len(origin) != 1 || origin[0] != h.origin {
+	// A page of another site can make a browser send the cookie, but not an
+	// API token, and an app has no origin to send.
+	_, app := httpapi.APITokenFrom(r.Context())
+	if origin := r.Header.Values("Origin"); !app && (len(origin) != 1 || origin[0] != h.origin) {
 		httpapi.WriteProblem(w, http.StatusForbidden, "the origin is not allowed")
 
 		return
 	}
 	signedOut := h.watch(r)
-	// The origin is checked above against the public URL; the library would
+	// The origin is dealt with above, against the public URL; the library would
 	// compare it with the Host header, which a proxy may change.
 	conn, err := websocket.Accept(w, r, &websocket.AcceptOptions{InsecureSkipVerify: true})
 	if err != nil {

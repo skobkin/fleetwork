@@ -149,6 +149,32 @@ type Machine struct {
 	OpenSessions   int        `json:"open_sessions"`
 }
 
+// APIToken is the token of an app as the interface lists it.
+type APIToken struct {
+	ID         int64      `json:"id"`
+	Name       string     `json:"name"`
+	Prefix     string     `json:"prefix"`
+	CreatedAt  time.Time  `json:"created_at"`
+	LastUsedAt *time.Time `json:"last_used_at"`
+}
+
+// APITokenList answers GET /api/v1/tokens.
+type APITokenList struct {
+	Tokens []APIToken `json:"tokens"`
+}
+
+// APITokenSecret answers the call that creates a token. It is the only time the
+// secret is shown.
+type APITokenSecret struct {
+	Token  APIToken `json:"token"`
+	Secret string   `json:"secret"`
+}
+
+// APITokenRequest is the body of POST /api/v1/tokens.
+type APITokenRequest struct {
+	Name string `json:"name"`
+}
+
 // Me answers GET /api/v1/me.
 type Me struct {
 	Version       string `json:"version"`
@@ -315,6 +341,11 @@ func FromMachine(m domain.Machine, serverVersion string) Machine {
 		LastUsedAt: m.LastUsedAt, RevokedAt: m.RevokedAt, ClientVersion: optional(m.ClientVersion),
 		ClientOutdated: older(m.ClientVersion, serverVersion), OpenSessions: m.OpenSessions,
 	}
+}
+
+// FromAPIToken describes an app's token.
+func FromAPIToken(t domain.APIToken) APIToken {
+	return APIToken{ID: t.ID, Name: t.Name, Prefix: t.Prefix, CreatedAt: t.CreatedAt, LastUsedAt: t.LastUsedAt}
 }
 
 // older compares the release numbers of two versions such as v1.2.3. Anything

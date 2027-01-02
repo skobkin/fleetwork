@@ -141,7 +141,8 @@ func newSetup(t *testing.T) *setup {
 	s := &setup{t: t, store: &faulty{Store: db}, machine: m.ID, auth: auth}
 	s.hub = ws.NewHub(s.store, origin, auth.WatchRequest, clock)
 	router := httpapi.NewRouter(httpapi.Deps{
-		RequireUI: auth.Require, Login: auth.Login(), Logout: auth.Logout(), WS: s.hub,
+		// No request here brings a token, so all of them take the cookie's check.
+		RequireUI: auth.Require, RequireReader: auth.Require, Login: auth.Login(), Logout: auth.Logout(), WS: s.hub,
 	})
 	server := httptest.NewServer(router)
 	t.Cleanup(server.Close)

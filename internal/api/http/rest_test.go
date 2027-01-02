@@ -19,6 +19,7 @@ import (
 
 	httpapi "fleetwork/internal/api/http"
 	"fleetwork/internal/apidocs"
+	"fleetwork/internal/auth/apitoken"
 	"fleetwork/internal/auth/machinekey"
 	"fleetwork/internal/auth/ui"
 	"fleetwork/internal/contract"
@@ -77,10 +78,13 @@ func newServer(t *testing.T) *server {
 		t.Fatal(err)
 	}
 	t.Cleanup(auth.Close)
+	tokens := apitoken.New(store, clock)
+	t.Cleanup(tokens.Close)
 	s.handler = httpapi.NewRouter(httpapi.Deps{
-		RequireUI: auth.Require, Login: auth.Login(), Logout: auth.Logout(),
+		RequireUI: auth.Require, RequireReader: tokens.Or(auth.Require), Login: auth.Login(), Logout: auth.Logout(),
 		API: httpapi.NewAPI(httpapi.APIConfig{
 			Store: store, Notify: s.notes, Clock: clock, NewKey: machinekey.Generate,
+			NewToken: apitoken.Generate, Tokens: tokens,
 			Sessions: fleet.New(store, fleet.Config{IdleEnd: time.Hour, Retention: time.Hour}, clock, s.notes),
 			Version:  "v1.2.0", PublicURL: origin, RetentionDays: 30,
 		}),
@@ -431,5 +435,205 @@ func TestNoKeyInLogs(t *testing.T) {
 	}
 	if !strings.Contains(logs.String(), "machine key replaced") {
 		t.Error("nothing was captured")
+	}
+}
+
+func (s *server) addToken(name string) contract.APITokenSecret {
+	s.t.Helper()
+	w := s.do("POST", "/api/v1/tokens", "/api/v1/tokens", `{"name":"`+name+`"}`)
+	if w.Code != 201 || w.Header().Get("Cache-Control") != "no-store" {
+		s.t.Fatalf("%d %v %s", w.Code, w.Header(), w.Body)
+	}
+
+	return decode[contract.APITokenSecret](s.t, w)
+}
+
+// asApp turns the browser's request into an app's.
+func asApp(token string) func(*http.Request) {
+	return func(r *http.Request) {
+		r.Header.Del("Origin")
+		r.Header.Del("Cookie")
+		r.Header.Set("Authorization", "Bearer "+token)
+	}
+}
+
+func TestTokens(t *testing.T) {
+	s := newServer(t)
+	list := func() []contract.APIToken {
+		return decode[contract.APITokenList](t, s.do("GET", "/api/v1/tokens", "/api/v1/tokens", "")).Tokens
+	}
+	if got := list(); got == nil || len(got) != 0 {
+		t.Errorf("%+v", got)
+	}
+	created := s.addToken("phone")
+	if created.Token.Name != "phone" || created.Secret[:13] != "fwa_"+created.Token.Prefix+"_" || created.Token.LastUsedAt != nil {
+		t.Errorf("%+v", created.Token)
+	}
+	for body, status := range map[string]int{
+		`{"name":"PHONE"}`: 409, `{"name":" "}`: 400, `{"name":"a\nb"}`: 400, `{}`: 400, `nope`: 400,
+		`{"name":"x","id":1}`: 400, `{"name":"` + strings.Repeat("a", 101) + `"}`: 400,
+		`{"name":"` + strings.Repeat("a", 300<<10) + `"}`: 413,
+	} {
+		if w := s.do("POST", "/api/v1/tokens", "/api/v1/tokens", body); w.Code != status {
+			t.Errorf("%.40s: %d", body, w.Code)
+		}
+	}
+	app := asApp(created.Secret)
+	for _, path := range []string{"/api/v1/me", "/api/v1/sessions"} {
+		if w := s.do("GET", path, path, "", app); w.Code != 200 {
+			t.Errorf("%s: %d %s", path, w.Code, w.Body)
+		}
+	}
+	if w := s.do("GET", "/api/v1/sessions", "/api/v1/sessions?limit=0", "", app); w.Code != 400 {
+		t.Errorf("%d", w.Code)
+	}
+	if w := s.do("GET", "/api/v1/sessions/{id}", "/api/v1/sessions/9", "", app); w.Code != 404 {
+		t.Errorf("%d", w.Code)
+	}
+	if got := list(); len(got) != 1 || got[0].LastUsedAt == nil || !got[0].LastUsedAt.Equal(s.now) {
+		t.Errorf("%+v", got)
+	}
+
+	if second := s.addToken("tablet"); second.Token.ID == created.Token.ID || second.Secret == created.Secret {
+		t.Errorf("%+v", second.Token)
+	}
+	path := "/api/v1/tokens/" + strconv.FormatInt(created.Token.ID, 10)
+	if w := s.do("DELETE", "/api/v1/tokens/{id}", path, ""); w.Code != 204 {
+		t.Fatalf("%d %s", w.Code, w.Body)
+	}
+	if w := s.do("GET", "/api/v1/me", "/api/v1/me", "", app); w.Code != 401 || w.Header().Get("WWW-Authenticate") != "Bearer" {
+		t.Errorf("revoked: %d %v", w.Code, w.Header())
+	}
+	if got := list(); len(got) != 1 || got[0].Name != "tablet" {
+		t.Errorf("%+v", got)
+	}
+	for _, id := range []string{strconv.FormatInt(created.Token.ID, 10), "99", "0", "-1", "x"} {
+		if w := s.do("DELETE", "/api/v1/tokens/{id}", "/api/v1/tokens/"+id, ""); w.Code != 404 {
+			t.Errorf("delete %s: %d", id, w.Code)
+		}
+	}
+}
+
+// Each route against each credential.
+func TestWhoMayDoWhat(t *testing.T) {
+	s := newServer(t)
+	key := s.addMachine().Key
+	token := s.addToken("phone").Secret
+	path := func(template string) string { return strings.ReplaceAll(template, "{id}", "1") }
+	for _, c := range []struct {
+		method, template          string
+		cookie, app, machine, bad int
+	}{
+		{"GET", "/api/v1/me", 200, 200, 401, 401},
+		{"GET", "/api/v1/sessions", 200, 200, 401, 401},
+		{"GET", "/api/v1/sessions/{id}", 404, 404, 401, 401},
+		{"GET", "/api/v1/machines", 200, 401, 401, 401},
+		{"GET", "/api/v1/tokens", 200, 401, 401, 401},
+		// The origin is checked first, and an app sends none.
+		{"POST", "/api/v1/tokens", 400, 403, 403, 403},
+		{"DELETE", "/api/v1/tokens/{id}", 0, 403, 403, 403},
+		{"POST", "/api/v1/machines", 400, 403, 403, 403},
+		{"DELETE", "/api/v1/machines/{id}", 0, 403, 403, 403},
+		{"POST", "/api/v1/logout", 0, 403, 403, 403},
+	} {
+		for who, credential := range map[string]struct {
+			status int
+			change []func(*http.Request)
+		}{
+			"cookie":    {c.cookie, nil},
+			"app token": {c.app, []func(*http.Request){asApp(token)}},
+			"machine":   {c.machine, []func(*http.Request){asApp(key)}},
+			"bad token": {c.bad, []func(*http.Request){asApp("fwa_nonsense")}},
+		} {
+			if credential.status == 0 {
+				continue // It would change what the next ones read.
+			}
+			if w := s.do(c.method, c.template, path(c.template), "", credential.change...); w.Code != credential.status {
+				t.Errorf("%s %s with the %s: %d, want %d", c.method, c.template, who, w.Code, credential.status)
+			}
+		}
+	}
+}
+
+// A proxy may add its own Authorization header; a bad token is not made good by
+// a cookie.
+func TestTokenBesideTheCookie(t *testing.T) {
+	s := newServer(t)
+	token := s.addToken("phone").Secret
+	for name, c := range map[string]struct {
+		headers []string
+		status  int
+	}{
+		"a proxy's":   {[]string{"Basic dXNlcjpwYXNz"}, 200},
+		"two headers": {[]string{"Bearer fwa_nonsense", "Bearer " + token}, 200},
+		"bad token":   {[]string{"Bearer fwa_nonsense"}, 401},
+		"lower case":  {[]string{"bearer " + token}, 200},
+	} {
+		w := s.do("GET", "/api/v1/me", "/api/v1/me", "", func(r *http.Request) { r.Header["Authorization"] = c.headers })
+		if w.Code != c.status {
+			t.Errorf("%s: %d", name, w.Code)
+		}
+	}
+}
+
+func TestTokenRate(t *testing.T) {
+	s := newServer(t)
+	token := s.addToken("phone").Secret
+	for _, path := range []string{"/api/v1/me", "/api/v1/sessions", "/api/v1/sessions/{id}", "/api/v1/ws"} {
+		s.now = s.now.Add(time.Minute)
+		var w *httptest.ResponseRecorder
+		for range httpapi.RateBurst + 1 {
+			r := httptest.NewRequest("GET", strings.ReplaceAll(path, "{id}", "1"), nil)
+			asApp(token)(r)
+			w = httptest.NewRecorder()
+			s.handler.ServeHTTP(w, r)
+		}
+		if w.Code != 429 || w.Header().Get("Retry-After") != "1" {
+			t.Errorf("%s: %d %v", path, w.Code, w.Header())
+		}
+		s.spec.Check(t, "GET", path, w.Code, w.Header(), w.Body.Bytes())
+	}
+}
+
+// The real document must refuse a field it doesn't name, or the checks above
+// prove nothing about new fields.
+func TestUndocumentedFieldFails(t *testing.T) {
+	spec := oastest.Load(t, apidocs.Document())
+	probe := &testing.T{}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		spec.Check(probe, "GET", "/api/v1/tokens", 200, http.Header{"Content-Type": {"application/json"}},
+			[]byte(`{"tokens":[],"more":1}`))
+	}()
+	<-done
+	if !probe.Failed() {
+		t.Error("accepted")
+	}
+}
+
+func TestTokenStaysOutOfLogsAndErrors(t *testing.T) {
+	var logs strings.Builder
+	previous := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug})))
+	defer slog.SetDefault(previous)
+
+	s := newServer(t)
+	created := s.addToken("phone")
+	var answers strings.Builder
+	keep := func(w *httptest.ResponseRecorder) { answers.WriteString(w.Body.String()) }
+	keep(s.do("POST", "/api/v1/tokens", "/api/v1/tokens", `{"name":"phone"}`))
+	keep(s.do("GET", "/api/v1/tokens", "/api/v1/tokens", ""))
+	keep(s.do("GET", "/api/v1/me", "/api/v1/me", "", asApp(created.Secret)))
+	keep(s.do("GET", "/api/v1/me", "/api/v1/me", "", asApp(created.Secret+"x")))
+	_ = s.store.Close()
+	keep(s.do("GET", "/api/v1/me", "/api/v1/me", "", asApp(created.Secret)))
+
+	secret := created.Secret[13:]
+	if strings.Contains(logs.String(), secret) || strings.Contains(answers.String(), secret) {
+		t.Errorf("the token is in the log or an answer:\n%s\n%s", logs.String(), answers.String())
+	}
+	if !strings.Contains(logs.String(), "API token added") || !strings.Contains(logs.String(), "look up API token") {
+		t.Errorf("nothing was captured: %s", logs.String())
 	}
 }

@@ -32,7 +32,7 @@ func guard(name string) func(http.Handler) http.Handler {
 
 func full() Deps {
 	return Deps{
-		RequireUI: guard("ui"), RequireMachine: guard("machine"),
+		RequireUI: guard("ui"), RequireReader: guard("reader"), RequireMachine: guard("machine"),
 		Login: mark("login"), Logout: mark("logout"), API: mark("api"), WS: mark("ws"),
 		Hooks: mark("hooks"), MCP: mark("mcp"), Docs: mark("docs"), Frontend: mark("frontend"),
 	}
@@ -54,15 +54,18 @@ var table = []struct{ method, path, handler, auth string }{
 	{"POST", "/mcp", "mcp", "machine"},
 	{"POST", "/api/v1/login", "login", ""},
 	{"POST", "/api/v1/logout", "logout", "ui"},
-	{"GET", "/api/v1/me", "api", "ui"},
-	{"GET", "/api/v1/sessions", "api", "ui"},
-	{"GET", "/api/v1/sessions/{id}", "api", "ui"},
+	{"GET", "/api/v1/me", "api", "reader"},
+	{"GET", "/api/v1/sessions", "api", "reader"},
+	{"GET", "/api/v1/sessions/{id}", "api", "reader"},
 	{"GET", "/api/v1/machines", "api", "ui"},
 	{"POST", "/api/v1/machines", "api", "ui"},
 	{"DELETE", "/api/v1/machines/{id}", "api", "ui"},
 	{"POST", "/api/v1/machines/{id}/key", "api", "ui"},
 	{"DELETE", "/api/v1/machines/{id}/key", "api", "ui"},
-	{"GET", "/api/v1/ws", "ws", "ui"},
+	{"GET", "/api/v1/ws", "ws", "reader"},
+	{"GET", "/api/v1/tokens", "api", "ui"},
+	{"POST", "/api/v1/tokens", "api", "ui"},
+	{"DELETE", "/api/v1/tokens/{id}", "api", "ui"},
 	{"GET", "/api/", "docs", "ui"},
 	{"GET", "/api/v1/openapi.yaml", "docs", "ui"},
 	{"GET", "/healthz", "", ""},
@@ -109,8 +112,8 @@ func TestRoutes(t *testing.T) {
 func TestNilHandlers(t *testing.T) {
 	// Without authentication middleware a protected route stays closed.
 	open := full()
-	open.RequireUI, open.RequireMachine = nil, nil
-	empty := NewRouter(Deps{RequireUI: guard("ui"), RequireMachine: guard("machine")})
+	open.RequireUI, open.RequireReader, open.RequireMachine = nil, nil, nil
+	empty := NewRouter(Deps{RequireUI: guard("ui"), RequireReader: guard("reader"), RequireMachine: guard("machine")})
 	for _, r := range table {
 		if r.path == "/healthz" {
 			continue
@@ -209,7 +212,9 @@ func TestOpenAPIMatchesRouter(t *testing.T) {
 		t.Fatal(err)
 	}
 	var doc struct {
-		Paths map[string]map[string]any `yaml:"paths"`
+		Paths map[string]map[string]struct {
+			Security []map[string][]string `yaml:"security"`
+		} `yaml:"paths"`
 	}
 	if err := yaml.Unmarshal(data, &doc); err != nil {
 		t.Fatal(err)
@@ -233,6 +238,24 @@ func TestOpenAPIMatchesRouter(t *testing.T) {
 	slices.Sort(routed)
 	if !slices.Equal(documented, routed) {
 		t.Errorf("document:\n%v\nrouter:\n%v", documented, routed)
+	}
+	// What a route accepts is what its operation says.
+	schemes := map[access]string{public: "", user: "session", reader: "apiToken session", machine: "machineKey"}
+	for _, r := range routes {
+		method, path, _ := strings.Cut(strings.TrimSuffix(r.pattern, "{$}"), " ")
+		if r.pattern == docsAssets {
+			continue
+		}
+		var accepted []string
+		for _, requirement := range doc.Paths[path][strings.ToLower(method)].Security {
+			for scheme := range requirement {
+				accepted = append(accepted, scheme)
+			}
+		}
+		slices.Sort(accepted)
+		if got := strings.Join(accepted, " "); got != schemes[r.access] {
+			t.Errorf("%s: the document accepts %q, the router %q", r.pattern, got, schemes[r.access])
+		}
 	}
 }
 

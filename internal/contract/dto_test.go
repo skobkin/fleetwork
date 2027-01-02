@@ -158,6 +158,13 @@ func machines() []domain.Machine {
 	}
 }
 
+func tokens() []domain.APIToken {
+	return []domain.APIToken{
+		{ID: 1, Name: "phone", Prefix: "abcd2345", CreatedAt: ago(48 * time.Hour), LastUsedAt: ptr(ago(time.Minute))},
+		{ID: 3, Name: "tablet", Prefix: "wxyz6789", CreatedAt: ago(time.Hour)},
+	}
+}
+
 // fixtures are the shared examples; the schema is the OpenAPI component.
 func fixtures() map[string]struct {
 	schema string
@@ -198,7 +205,11 @@ func fixtures() map[string]struct {
 		"sessions":           {"SessionList", SessionList{Sessions: []Summary{summary(domain.StateEnded)}, NextBefore: &next}},
 		"machines":           {"MachineList", MachineList{Machines: []Machine{vm, FromMachine(machines()[1], "v1.0.0")}}},
 		"machine_key":        {"MachineKey", MachineKey{Machine: vm, Key: "fw_abcd2345_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"}},
-		"problem":            {"Problem", Problem{Type: "about:blank", Title: "Unauthorized", Status: 401, Detail: "sign in first"}},
+		"api_tokens":         {"APITokenList", APITokenList{Tokens: []APIToken{FromAPIToken(tokens()[0]), FromAPIToken(tokens()[1])}}},
+		"api_token_secret": {"APITokenSecret", APITokenSecret{
+			Token: FromAPIToken(tokens()[1]), Secret: "fwa_wxyz6789_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+		}},
+		"problem": {"Problem", Problem{Type: "about:blank", Title: "Unauthorized", Status: 401, Detail: "sign in first"}},
 	}
 	for name, rec := range map[string]domain.SessionRecord{
 		"plan_over": planOver(), "planning": planning(), "finished": finished(), "silent": silent(),
@@ -280,6 +291,7 @@ func TestJSONNames(t *testing.T) {
 			FromMachine(domain.Machine{}, "dev"),
 			"id name key_prefix created_at last_used_at revoked_at client_version client_outdated open_sessions",
 		},
+		"APIToken": {FromAPIToken(domain.APIToken{}), "id name prefix created_at last_used_at"},
 	} {
 		want := strings.Fields(c.want)
 		slices.Sort(want)

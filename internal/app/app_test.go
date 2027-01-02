@@ -163,6 +163,7 @@ func TestEveryDocumentedRouteIsRouted(t *testing.T) {
 		"/api/v1/sessions/{id}":     strconv.FormatInt(s.sessions("active")[0].ID, 10),
 		"/api/v1/machines/{id}/key": strconv.FormatInt(m.Machine.ID, 10),
 		"/api/v1/machines/{id}":     strconv.FormatInt(m.Machine.ID, 10),
+		"/api/v1/tokens/{id}":       strconv.FormatInt(s.createToken("phone").Token.ID, 10),
 	}
 	// In an order that leaves the key and the login usable while needed.
 	requests := []struct {
@@ -181,6 +182,9 @@ func TestEveryDocumentedRouteIsRouted(t *testing.T) {
 		{"POST", "/api/v1/machines/{id}/key", "", 200},
 		{"DELETE", "/api/v1/machines/{id}/key", "", 204},
 		{"DELETE", "/api/v1/machines/{id}", "", 204},
+		{"GET", "/api/v1/tokens", "", 200},
+		{"POST", "/api/v1/tokens", `{"name":"tablet"}`, 201},
+		{"DELETE", "/api/v1/tokens/{id}", "", 204},
 		{"GET", "/api/", "", 200},
 		{"GET", "/api/v1/openapi.yaml", "", 200},
 		{"GET", "/api/v1/ws", "", 101},

@@ -23,6 +23,13 @@ type Store interface {
 	CreateMachine(ctx context.Context, name, prefix string, hash [32]byte, now time.Time) (sqlite.Machine, error)
 	ReplaceKey(ctx context.Context, id int64, prefix string, hash [32]byte, now time.Time) (sqlite.Machine, error)
 	RevokeKey(ctx context.Context, id int64, now time.Time) ([]int64, error)
+	APITokens(ctx context.Context) ([]sqlite.APIToken, error)
+	CreateAPIToken(ctx context.Context, name, prefix string, hash [32]byte, now time.Time) (sqlite.APIToken, error)
+}
+
+// Tokens revokes an API token and closes its connections; *apitoken.Auth does.
+type Tokens interface {
+	Revoke(ctx context.Context, id int64) error
 }
 
 // Notifier tells the open web interfaces what a request changed.
@@ -44,7 +51,10 @@ type APIConfig struct {
 	Sessions Sessions
 	Clock    func() time.Time
 	// NewKey creates a machine key: machinekey.Generate.
-	NewKey        func() (key, prefix string, hash [32]byte, err error)
+	NewKey func() (key, prefix string, hash [32]byte, err error)
+	// NewToken creates an API token: apitoken.Generate.
+	NewToken      func() (token, prefix string, hash [32]byte, err error)
+	Tokens        Tokens
 	Version       string
 	PublicURL     string
 	RetentionDays int
@@ -52,8 +62,8 @@ type APIConfig struct {
 
 type api struct{ APIConfig }
 
-// NewAPI serves the REST endpoints under /api/v1. It must sit behind the UI
-// authentication.
+// NewAPI serves the REST endpoints under /api/v1. It must sit behind the
+// authentication that NewRouter puts on each route: it checks nothing itself.
 func NewAPI(cfg APIConfig) http.Handler {
 	a := api{cfg}
 	mux := http.NewServeMux()
@@ -65,6 +75,9 @@ func NewAPI(cfg APIConfig) http.Handler {
 	mux.HandleFunc("POST /api/v1/machines/{id}/key", a.replaceKey)
 	mux.HandleFunc("DELETE /api/v1/machines/{id}/key", a.revokeKey)
 	mux.HandleFunc("DELETE /api/v1/machines/{id}", a.deleteMachine)
+	mux.HandleFunc("GET /api/v1/tokens", a.tokens)
+	mux.HandleFunc("POST /api/v1/tokens", a.createToken)
+	mux.HandleFunc("DELETE /api/v1/tokens/{id}", a.revokeToken)
 
 	return mux
 }
@@ -87,6 +100,8 @@ func fail(w http.ResponseWriter, err error) {
 		WriteProblem(w, http.StatusNotFound, "not found")
 	case errors.Is(err, sqlite.ErrMachineExists):
 		WriteProblem(w, http.StatusConflict, sqlite.ErrMachineExists.Error())
+	case errors.Is(err, sqlite.ErrTokenExists):
+		WriteProblem(w, http.StatusConflict, sqlite.ErrTokenExists.Error())
 	case errors.Is(err, sqlite.ErrInvalidName):
 		WriteProblem(w, http.StatusBadRequest, sqlite.ErrInvalidName.Error())
 	default:

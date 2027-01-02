@@ -17,6 +17,7 @@ import (
 	httpapi "fleetwork/internal/api/http"
 	"fleetwork/internal/api/ws"
 	"fleetwork/internal/apidocs"
+	"fleetwork/internal/auth/apitoken"
 	"fleetwork/internal/auth/machinekey"
 	"fleetwork/internal/auth/ui"
 	"fleetwork/internal/buildinfo"
@@ -41,6 +42,7 @@ const (
 type App struct {
 	store    *sqlite.Store
 	auth     *ui.Auth
+	tokens   *apitoken.Auth
 	hub      *ws.Hub
 	sessions *fleet.Service
 	handler  http.Handler
@@ -94,13 +96,22 @@ func (a *App) assemble(ctx context.Context, cfg config.Config, clock func() time
 		return fmt.Errorf("set up the login (database at FW_DB_PATH): %w", err)
 	}
 	a.auth = auth
-	a.hub = ws.NewHub(a.store, cfg.PublicURL, auth.WatchRequest, clock)
+	tokens := apitoken.New(a.store, clock)
+	a.tokens = tokens
+	a.hub = ws.NewHub(a.store, cfg.PublicURL, func(r *http.Request) <-chan struct{} {
+		if _, app := httpapi.APITokenFrom(r.Context()); app {
+			return tokens.WatchRequest(r)
+		}
+
+		return auth.WatchRequest(r)
+	}, clock)
 	a.sessions = fleet.New(a.store, fleet.Config{
 		IdleEnd:   cfg.IdleEnd,
 		Retention: time.Duration(cfg.RetentionDays) * 24 * time.Hour,
 	}, clock, a.hub)
 	a.handler = a.requests.track(httpapi.NewRouter(httpapi.Deps{
-		RequireUI: auth.Require,
+		RequireUI:     auth.Require,
+		RequireReader: tokens.Or(auth.Require),
 		RequireMachine: machinekey.Require(machinekey.Config{
 			Store: a.store, Clock: clock, Attach: httpapi.WithMachine, Refuse: httpapi.WriteProblem,
 			PerSecond: httpapi.RatePerSecond, Burst: httpapi.RateBurst,
@@ -109,6 +120,7 @@ func (a *App) assemble(ctx context.Context, cfg config.Config, clock func() time
 		Logout: auth.Logout(),
 		API: httpapi.NewAPI(httpapi.APIConfig{
 			Store: a.store, Notify: a.hub, Sessions: a.sessions, Clock: clock, NewKey: machinekey.Generate,
+			NewToken: apitoken.Generate, Tokens: tokens,
 			Version: buildinfo.Version, PublicURL: cfg.PublicURL, RetentionDays: cfg.RetentionDays,
 		}),
 		WS:       a.hub,
@@ -215,6 +227,7 @@ func (a *App) Close() error {
 			slog.Warn("closing while requests are still running", "error", err)
 		}
 		a.auth.Close()
+		a.tokens.Close()
 		if a.cancel != nil {
 			a.cancel()
 		}
