@@ -17,20 +17,27 @@ import (
 
 const keysUsage = "usage: fleetwork keys list | keys revoke <machine name or id>"
 
+// openExisting opens the server's database for a command. A wrong path must not
+// quietly create an empty one.
+func openExisting(ctx context.Context, environ []string) (*sqlite.Store, error) {
+	cfg, err := config.Load(environ)
+	if err != nil {
+		return nil, fmt.Errorf("configuration:\n%w", err)
+	}
+	if _, err := os.Stat(cfg.DBPath); err != nil {
+		return nil, fmt.Errorf("no database (check FW_DB_PATH): %w", err)
+	}
+
+	return sqlite.Open(ctx, cfg.DBPath)
+}
+
 // keys works on the database directly, for when the web interface can't be used.
 func keys(ctx context.Context, args, environ []string, stdout io.Writer) (err error) {
 	list := len(args) == 1 && args[0] == "list"
 	if !list && (len(args) != 2 || args[0] != "revoke") {
 		return errors.New(keysUsage)
 	}
-	cfg, err := config.Load(environ)
-	if err != nil {
-		return fmt.Errorf("configuration:\n%w", err)
-	}
-	if _, err := os.Stat(cfg.DBPath); err != nil {
-		return fmt.Errorf("no database (check FW_DB_PATH): %w", err)
-	}
-	store, err := sqlite.Open(ctx, cfg.DBPath)
+	store, err := openExisting(ctx, environ)
 	if err != nil {
 		return err
 	}

@@ -29,7 +29,9 @@ const usage = `usage: fleetwork <command>
   serve                  run the server
   hash-password          print a password hash for FW_PASSWORD_HASH
   keys list              list machines and their keys
-  keys revoke <machine>  revoke a machine's key and end its sessions`
+  keys revoke <machine>  revoke a machine's key and end its sessions
+  tokens list            list the API tokens of apps
+  tokens revoke <token>  revoke an app's API token`
 
 func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
@@ -54,6 +56,8 @@ func run(ctx context.Context, args, environ []string, stdin io.Reader, stdout, s
 		return hashPassword(ctx, stdin, stdout, stderr)
 	case "keys":
 		return keys(ctx, args[1:], environ, stdout)
+	case "tokens":
+		return tokens(ctx, args[1:], environ, stdout)
 	default:
 		return errors.New(usage)
 	}
