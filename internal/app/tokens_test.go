@@ -11,7 +11,9 @@ import (
 	"github.com/coder/websocket"
 
 	"fleetwork/internal/api/ws"
+	"fleetwork/internal/apidocs"
 	"fleetwork/internal/contract"
+	"fleetwork/internal/oastest"
 )
 
 func (s *server) createToken(name string) contract.APITokenSecret {
@@ -174,5 +176,30 @@ func TestTokensOutliveRestartAndPassword(t *testing.T) {
 	second.appGet("/api/v1/me", token.Secret).into(t, http.StatusOK, nil)
 	if !strings.HasPrefix(token.Secret, "fwa_") {
 		t.Error("another form")
+	}
+}
+
+// What the WebSocket library answers to a request that is no handshake.
+func TestNoHandshakeIsDocumented(t *testing.T) {
+	spec := oastest.Load(t, apidocs.Document())
+	s := start(t, options{})
+	s.login()
+	token := s.createToken("phone").Secret
+	upgrade := http.Header{"Connection": {"Upgrade"}, "Upgrade": {"websocket"}}
+	for name, c := range map[string]struct {
+		header http.Header
+		status int
+	}{
+		"a plain GET": {http.Header{}, http.StatusUpgradeRequired},
+		"no version":  {upgrade, http.StatusBadRequest},
+		"no key":      {http.Header{"Connection": {"Upgrade"}, "Upgrade": {"websocket"}, "Sec-Websocket-Version": {"13"}}, http.StatusBadRequest},
+	} {
+		header := c.header.Clone()
+		header.Set("Authorization", "Bearer "+token)
+		got := s.send(s.client, "GET", "/api/v1/ws", "", header)
+		if got.status != c.status {
+			t.Errorf("%s: %d %s", name, got.status, got.body)
+		}
+		spec.Check(t, "GET", "/api/v1/ws", got.status, got.header, got.body)
 	}
 }

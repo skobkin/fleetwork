@@ -7,8 +7,11 @@ info:
     /hooks and /mcp with a machine key. Apps read `/api/v1/me`, the two session
     endpoints and `/api/v1/ws` with an API token (`fwa_...`) in the
     `Authorization` header; the user creates and revokes tokens in the web
-    interface. With the cookie, requests that change something and the WebSocket
-    need an Origin equal to the public URL. With a token no Origin is needed.
+    interface. Without a token, requests under `/api` that change something, the
+    login included, and the WebSocket need an Origin equal to the public URL.
+    With a token no Origin is needed. On every other route a token is ignored, so
+    the answer is as without a login: 401, or 403 where the Origin is checked
+    first.
 
     **Compatibility**, for what a token can reach (those three endpoints,
     `/api/v1/ws` and its messages):
@@ -274,8 +277,18 @@ paths:
       responses:
         '101':
           description: Upgraded; the server sends WSMessage values as text frames, at least a ping every 25 s. Close code 4401 means the UI session ended or the API token was revoked
+        '400':
+          description: A malformed WebSocket handshake, such as a missing key or another version than 13
+          content:
+            text/plain:
+              schema: {type: string}
         '401': {$ref: '#/components/responses/Problem'}
         '403': {$ref: '#/components/responses/Problem'}
+        '426':
+          description: Not a WebSocket handshake, such as a plain GET
+          content:
+            text/plain:
+              schema: {type: string}
         '429': {$ref: '#/components/responses/Problem'}
         '500': {$ref: '#/components/responses/Problem'}
   /api/:
