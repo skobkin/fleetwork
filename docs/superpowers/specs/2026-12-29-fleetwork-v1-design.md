@@ -210,7 +210,7 @@ A native app reads the sessions with an API token: `fwa_<prefix>_<secret>`, stor
 - **Read-only:** a token opens `GET /api/v1/me`, `/sessions`, `/sessions/{id}` and `/ws`, which is all an app needs to show sessions. Everything else, the tokens and the API docs included, needs the login.
 - **Which check:** one `Authorization` header with `Bearer` and an `fwa_` value means the token alone decides, with no fallback to the cookie. Any other request goes the cookie's way, so a proxy that adds its own `Authorization` header breaks nothing.
 - **No Origin check** with a token: another site can make a browser send the cookie, but not the header. There is no CORS, so apps connect from native code.
-- **Revoking** deletes the token. Requests fail at once. Open sockets close with 4401: at once from the web interface, within 30 s from `fleetwork tokens revoke`. An app may discard its token on that, so a database that can't be read or a shutdown never sends it.
+- **Revoking** deletes the token. Requests fail at once. Open sockets close with 4401: at once from the web interface, within 30 s from `fleetwork tokens revoke`. On that an app checks its token with `/api/v1/me` and discards it only on a 401. 4401 is sent only for a token that is really gone: a database that can't be read or a shutdown never sends it.
 - **Password change:** tokens stay valid until revoked, as machine keys do.
 - **Rate and use:** each token has the machine keys' rate. Its last use is written at most once a minute, an open socket counts, and a failed write doesn't fail the request.
 - **Left out:** expiry, scopes, replacing a token and a token in the URL. Revoking and adding covers replacement, and URLs end up in logs.

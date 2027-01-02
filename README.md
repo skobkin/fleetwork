@@ -79,8 +79,10 @@ Compose file) and set `FW_TRUSTED_PROXIES` to that address alone.
 
 ### Password hash
 
-The password needs at least 12 characters. It is the only thing that protects
-the dashboard, so generate a random one and keep it in a password manager:
+The password needs at least 12 characters. Apart from the
+[tokens of your apps](#apps-and-the-api), which only read, it is the only thing
+that protects the dashboard, so generate a random one and keep it in a password
+manager:
 
 ```sh
 openssl rand -base64 18
@@ -222,17 +224,24 @@ a browser where you are signed in; a token doesn't open it.
 ### Live updates
 
 The WebSocket first sends a `snapshot` of the active sessions, then the changes:
-`session` and `session_removed`. Ignore `machines_changed`, which is for the web
-interface. A `ping` arrives at least every 25 seconds. The server only listens to
-control frames and closes a connection that sends data. Reconnect after a lost
-connection; you get a new snapshot.
+`session` for a new or changed one, and `session_removed`, with only its `id`,
+for an ended or deleted one. Messages carry the summary of a session, as the list
+does, so an app that shows all plans or the timeline fetches `/sessions/{id}`
+again. Ignore `machines_changed`, which is for the web interface.
+
+A `ping` arrives at least every 25 seconds. The server only listens to control
+frames and closes a connection that sends data. After a lost connection,
+reconnect and you get a new snapshot. Wait longer after each failure, and treat a
+long silence as a lost connection, since a dead network path closes nothing. The
+web interface waits about 1 second, doubling up to 30, and gives up after 70
+seconds of silence.
 
 ### Errors
 
-- `401`: the token is not valid.
 - `429`: too many requests with this token. Wait as long as `Retry-After` says.
-- Close code `4401` on the WebSocket: call `/api/v1/me`, and discard the token
-  only if that answers `401`.
+- `401`, or close code `4401` on the WebSocket: call `/api/v1/me`. Only a `401`
+  from there means that the token is no longer valid. Other routes under `/api`
+  ignore a token and answer `401`, or `403` where the Origin is checked first.
 
 ### Compatibility
 
