@@ -2,15 +2,12 @@ import { useCallback, useEffect, useRef, useState } from 'preact/hooks'
 
 import { api, ApiError } from '../api/client'
 import type { Machine, MachineKey } from '../api/types'
+import { Confirm } from '../components/Confirm'
 import { KeySetup, type CreatedKey } from '../components/KeySetup'
 import { ago, stamp } from '../lib/time'
 import { useNow } from '../lib/useNow'
 import { useFleet } from '../stores/fleet'
 import { useAuth } from '../stores/session'
-
-// A question takes no yes this soon: the button may have appeared under a
-// finger or pointer that is still tapping twice.
-const readFor = 500
 
 // Nothing announces that a machine was used or that its sessions changed.
 const refreshEvery = 60_000
@@ -44,26 +41,12 @@ function MachineRow({ machine: m, now, busy, onReplace, onRevoke, onDelete }: Ro
   const actions = { replace: onReplace, revoke: onRevoke, delete: onDelete }
   const revoked = m.key_prefix === null
   const row = useRef<HTMLLIElement>(null)
-  // The safe answer takes the focus, so that a held Enter confirms nothing.
-  const keep = useRef<HTMLButtonElement>(null)
-  // Since when the question is on screen, by the clock of event.timeStamp. A
-  // tap counts from when it was made: it may be handled much later.
-  const askedAt = useRef(Infinity)
-  useEffect(() => {
-    askedAt.current = performance.now()
-    keep.current?.focus()
-  }, [asking])
-  const ask = (question: keyof typeof questions): void => {
-    askedAt.current = Infinity
-    setAsking(question)
-  }
 
-  // The buttons pressed are about to go or be disabled, so the row takes the
-  // focus. A new key then takes it for its heading.
-  const answer = (then?: () => void): void => {
+  // The button pressed is about to be disabled, so the row takes the focus. The
+  // new key then takes it for its heading.
+  const create = (): void => {
     row.current?.focus()
-    setAsking(null)
-    then?.()
+    onReplace()
   }
 
   return (
@@ -94,34 +77,26 @@ function MachineRow({ machine: m, now, busy, onReplace, onRevoke, onDelete }: Ro
       </p>
       {asking === null ? (
         <p class="actions">
-          <button type="button" disabled={busy} onClick={() => (revoked ? answer(onReplace) : ask('replace'))}>
+          <button type="button" disabled={busy} onClick={() => (revoked ? create() : setAsking('replace'))}>
             {revoked ? 'Create new key' : 'Replace key'}
           </button>
           {!revoked && (
-            <button type="button" class="danger" disabled={busy} onClick={() => ask('revoke')}>
+            <button type="button" class="danger" disabled={busy} onClick={() => setAsking('revoke')}>
               Revoke key
             </button>
           )}
-          <button type="button" class="danger" disabled={busy} onClick={() => ask('delete')}>
+          <button type="button" class="danger" disabled={busy} onClick={() => setAsking('delete')}>
             Delete machine
           </button>
         </p>
       ) : (
-        <div class="actions">
-          <p>{questions[asking].text}</p>
-          <button ref={keep} type="button" onClick={() => answer()}>
-            {questions[asking].no}
-          </button>
-          {/* Ignored for a moment rather than disabled, which would be read out and seen to flicker. */}
-          <button
-            type="button"
-            class="danger"
-            disabled={busy}
-            onClick={(e) => e.timeStamp - askedAt.current >= readFor && answer(actions[asking])}
-          >
-            {questions[asking].yes}
-          </button>
-        </div>
+        <Confirm
+          {...questions[asking]}
+          busy={busy}
+          row={row}
+          onClose={() => setAsking(null)}
+          onYes={actions[asking]}
+        />
       )}
     </li>
   )
