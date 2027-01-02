@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest'
 
+import apiTokenSecret from '../../../internal/contract/testdata/api_token_secret.json'
+import apiTokens from '../../../internal/contract/testdata/api_tokens.json'
 import detail from '../../../internal/contract/testdata/detail.json'
 import machineKey from '../../../internal/contract/testdata/machine_key.json'
 import machines from '../../../internal/contract/testdata/machines.json'
@@ -20,7 +22,7 @@ import wsSession from '../../../internal/contract/testdata/ws_session.json'
 import wsRemoved from '../../../internal/contract/testdata/ws_session_removed.json'
 import wsSnapshot from '../../../internal/contract/testdata/ws_snapshot.json'
 import wsEmpty from '../../../internal/contract/testdata/ws_snapshot_empty.json'
-import type { Detail, Item, Machine, Plan, Subagent, Summary, SummaryItem, TimelineEvent } from './types'
+import type { APIToken, APITokenSecret, Detail, Item, Machine, Plan, Subagent, Summary, SummaryItem, TimelineEvent } from './types'
 
 type Check = (v: unknown) => boolean
 // A Shape must list every key of the declared type, so the compiler keeps these
@@ -117,6 +119,7 @@ const machine = obj<Machine>({
   client_outdated: bool,
   open_sessions: num
 })
+const apiToken = obj<APIToken>({ id: num, name: str, prefix: str, created_at: time, last_used_at: orNull(time) })
 
 describe('shared fixtures match the declared types', () => {
   it.each([
@@ -141,6 +144,8 @@ describe('shared fixtures match the declared types', () => {
     expect(list(summary)(sessions.sessions) && num(sessions.next_before)).toBe(true)
     expect(list(machine)(machines.machines)).toBe(true)
     expect(machine(machineKey.machine) && str(machineKey.key)).toBe(true)
+    expect(list(apiToken)(apiTokens.tokens)).toBe(true)
+    expect(obj<APITokenSecret>({ token: apiToken, secret: str })(apiTokenSecret)).toBe(true)
     expect([str(me.version), str(me.public_url), num(me.retention_days)]).toEqual([true, true, true])
   })
 

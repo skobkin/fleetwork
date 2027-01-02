@@ -74,6 +74,15 @@ describe('api', () => {
     await expect(request()).rejects.toMatchObject({ status: 0, message: expect.stringContaining('may still have been created') as string })
   })
 
+  it('warns that a request to create a token may have worked without an answer', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => Promise.reject(new TypeError('failed'))))
+    await expect(api.createToken('x')).rejects.toMatchObject({
+      status: 0,
+      message: expect.stringContaining('The token may still have been created') as string
+    })
+    await expect(api.revokeToken(1)).rejects.toMatchObject({ message: 'Cannot reach the server.' })
+  })
+
   it('says when the server cannot be reached', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => Promise.reject(new TypeError('failed'))))
     await expect(api.me()).rejects.toMatchObject({ status: 0, message: 'Cannot reach the server.' })

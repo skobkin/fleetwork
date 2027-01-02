@@ -1,4 +1,4 @@
-import type { Detail, MachineKey, Me, SessionList, Machine } from './types'
+import type { APIToken, APITokenSecret, Detail, MachineKey, Me, SessionList, Machine } from './types'
 
 export class ApiError extends Error {
   constructor(
@@ -22,10 +22,11 @@ const answerWithin = 20_000
 
 const timedOut = 'The server did not answer in time.'
 const unreachable = 'Cannot reach the server.'
-// For requests that hand out a key, which the server may have done already.
+// For requests that hand out a secret, which the server may have done already.
 const keyMayExist = ' The key may still have been created: check the list, and replace the key if you did not see it.'
+const tokenMayExist = ' The token may still have been created: check the list, and revoke it if you did not see it.'
 
-async function request<T>(method: string, path: string, body?: unknown, givesKey = false): Promise<T> {
+async function request<T>(method: string, path: string, body?: unknown, ifUnanswered = ''): Promise<T> {
   const abort = new AbortController()
   // Runs until the body has been read, not only until the headers.
   const timer = setTimeout(() => abort.abort(), answerWithin)
@@ -51,7 +52,7 @@ async function request<T>(method: string, path: string, body?: unknown, givesKey
     if (e instanceof ApiError) {
       throw e
     }
-    throw new ApiError(0, (abort.signal.aborted ? timedOut : unreachable) + (givesKey ? keyMayExist : ''))
+    throw new ApiError(0, (abort.signal.aborted ? timedOut : unreachable) + ifUnanswered)
   } finally {
     clearTimeout(timer)
   }
@@ -66,8 +67,11 @@ export const api = {
     request<SessionList>('GET', `/sessions?scope=history${before === null ? '' : `&before=${before}`}`),
   session: (id: number) => request<Detail>('GET', `/sessions/${id}`),
   machines: () => request<{ machines: Machine[] }>('GET', '/machines'),
-  createMachine: (name: string) => request<MachineKey>('POST', '/machines', { name }, true),
-  replaceKey: (id: number) => request<MachineKey>('POST', `/machines/${id}/key`, undefined, true),
+  createMachine: (name: string) => request<MachineKey>('POST', '/machines', { name }, keyMayExist),
+  replaceKey: (id: number) => request<MachineKey>('POST', `/machines/${id}/key`, undefined, keyMayExist),
   revokeKey: (id: number) => request<void>('DELETE', `/machines/${id}/key`),
-  deleteMachine: (id: number) => request<void>('DELETE', `/machines/${id}`)
+  deleteMachine: (id: number) => request<void>('DELETE', `/machines/${id}`),
+  tokens: () => request<{ tokens: APIToken[] }>('GET', '/tokens'),
+  createToken: (name: string) => request<APITokenSecret>('POST', '/tokens', { name }, tokenMayExist),
+  revokeToken: (id: number) => request<void>('DELETE', `/tokens/${id}`)
 }

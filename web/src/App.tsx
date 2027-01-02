@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from 'preact/hooks'
 import { Link } from './components/Link'
 import { Logo } from './components/Logo'
 import { usePath } from './lib/router'
+import { Apps } from './pages/Apps'
 import { Details } from './pages/Details'
 import { History } from './pages/History'
 import { Login } from './pages/Login'
@@ -24,6 +25,8 @@ function Page({ path }: { path: string }) {
       return <History />
     case '/machines':
       return <Machines />
+    case '/apps':
+      return <Apps />
     default:
       return (
         <p class="empty">
@@ -128,6 +131,7 @@ function Shell() {
           {tab('/', 'Overview')}
           {tab('/history', 'History')}
           {tab('/machines', 'Machines')}
+          {tab('/apps', 'Apps')}
           <a href="/api/">API</a>
         </nav>
         <span class="connection" data-status={status}>

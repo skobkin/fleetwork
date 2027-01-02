@@ -1,6 +1,8 @@
 import { act, cleanup, createEvent, fireEvent, render, screen, waitFor, within } from '@testing-library/preact'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
+import apiTokenSecret from '../../internal/contract/testdata/api_token_secret.json'
+import apiTokens from '../../internal/contract/testdata/api_tokens.json'
 import detail from '../../internal/contract/testdata/detail.json'
 import machineKey from '../../internal/contract/testdata/machine_key.json'
 import machines from '../../internal/contract/testdata/machines.json'
@@ -26,7 +28,9 @@ beforeEach(() => {
   replies = {
     'GET /api/v1/me': () => [200, me],
     'GET /api/v1/machines': () => [200, machines],
-    'POST /api/v1/machines': () => [201, machineKey]
+    'POST /api/v1/machines': () => [201, machineKey],
+    'GET /api/v1/tokens': () => [200, apiTokens],
+    'POST /api/v1/tokens': () => [201, apiTokenSecret]
   }
   vi.stubGlobal(
     'fetch',
@@ -1447,3 +1451,255 @@ describe('machines', () => {
   })
 })
 
+
+describe('apps', () => {
+  let skipped = 0
+  beforeEach(() => {
+    const now = performance.now.bind(performance)
+    vi.spyOn(performance, 'now').mockImplementation(() => now() + skipped)
+    // A browser stamps events by this clock; jsdom uses the time of day.
+    vi.spyOn(Event.prototype, 'timeStamp', 'get').mockImplementation(() => performance.now())
+  })
+
+  const secret = apiTokenSecret.secret
+  const focused = (element: () => Element) => waitFor(() => expect(document.activeElement).toBe(element()))
+  const rowOf = (name: string): HTMLElement => screen.getByRole('heading', { name }).closest('li')!
+  const lists = (): number => calls.filter((c) => c === 'GET /api/v1/tokens').length
+  const shown = (): Element | null => screen.queryByText(secret)
+
+  const openApps = async (): Promise<void> => {
+    await open('/apps')
+    await screen.findByRole('heading', { name: 'phone' })
+  }
+
+  const add = async (name = 'tablet'): Promise<void> => {
+    fireEvent.input(screen.getByLabelText('App name'), { target: { value: name } })
+    fireEvent.click(screen.getByRole('button', { name: 'Add app' }))
+  }
+
+  /** Asks to revoke and says yes, as someone does who has read the question. */
+  async function revoke(name: string): Promise<void> {
+    const start = within(rowOf(name)).getByRole<HTMLButtonElement>('button', { name: 'Revoke' })
+    await waitFor(() => expect(start.disabled).toBe(false))
+    fireEvent.click(start)
+    skipped += 600
+    fireEvent.click(within(rowOf(name)).getByRole('button', { name: 'Yes, revoke' }))
+  }
+
+  /** The server lists what has not been revoked. */
+  function revocable(): void {
+    const left = new Map(apiTokens.tokens.map((t) => [t.id, t]))
+    replies['GET /api/v1/tokens'] = () => [200, { tokens: [...left.values()] }]
+    for (const id of left.keys()) {
+      replies[`DELETE /api/v1/tokens/${id}`] = () => {
+        left.delete(id)
+
+        return [204, null]
+      }
+    }
+  }
+
+  /** From now on a request is carried out, and its answer lost or held back. */
+  function intercept(match: string, then: (answer: Response) => Promise<Response>): void {
+    const plain = fetch
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string, init?: RequestInit) => {
+        const answer = await plain(url, init)
+
+        return `${init?.method ?? 'GET'} ${url}` === match ? then(answer) : answer
+      })
+    )
+  }
+
+  it('is reached from its own tab and says what tokens are for', async () => {
+    await open('/')
+    fireEvent.click(screen.getByRole('link', { name: 'Apps' }))
+    await screen.findByRole('heading', { level: 1, name: 'Apps' })
+    expect(screen.getByRole('link', { name: 'Apps' }).getAttribute('aria-current')).toBe('page')
+    const tabs = within(screen.getByRole('navigation')).getAllByRole('link')
+    expect(tabs.map((a) => a.textContent)).toEqual(['Overview', 'History', 'Machines', 'Apps', 'API'])
+    expect(screen.getByText('Tokens let an app read sessions, and nothing else.')).toBeTruthy()
+  })
+
+  it('lists the apps with their prefix and last use', async () => {
+    await openApps()
+    expect(rowOf('phone').textContent).toContain('fwa_abcd2345')
+    expect(rowOf('phone').textContent).toContain('Last used')
+    expect(rowOf('tablet').textContent).toContain('fwa_wxyz6789')
+    expect(rowOf('tablet').textContent).toContain('Never used')
+  })
+
+  it('says that it loads, and that there are no apps', async () => {
+    replies['GET /api/v1/tokens'] = () => [200, { tokens: [] }]
+    await open('/apps')
+    await screen.findByText('No apps yet. Add one to get its token.')
+    cleanup()
+    hangOn('/api/v1/tokens')
+    await open('/apps')
+    expect(screen.getByText('Loading.')).toBeTruthy()
+  })
+
+  it('shows why the list failed, until it loads', async () => {
+    replies['GET /api/v1/tokens'] = () => [500, { detail: 'internal error' }]
+    await open('/apps')
+    expect((await screen.findByRole('alert')).textContent).toBe('internal error')
+    replies['GET /api/v1/tokens'] = () => [200, apiTokens]
+    await act(() => FakeSocket.last.send({ type: 'snapshot', server_time: at(), sessions: [] }))
+    await screen.findByRole('heading', { name: 'phone' })
+    expect(screen.queryByRole('alert')).toBeNull()
+  })
+
+  it('shows a new token once, with the address of the server', async () => {
+    await openApps()
+    await add()
+    const title = await screen.findByRole('heading', { name: 'Token for tablet' })
+    await focused(() => title)
+    expect(screen.getByTestId('token-announcement').textContent).toBe('New token for tablet is shown below.')
+    const section = screen.getByRole('region', { name: 'Token for tablet' })
+    expect(within(section).getByRole('button', { name: 'Copy: Server address' }).closest('.copy')!.textContent).toContain(
+      me.public_url
+    )
+    expect(within(section).getByRole('button', { name: 'Copy: Token' }).closest('.copy')!.textContent).toContain(secret)
+    await waitFor(() => expect(screen.getByLabelText<HTMLInputElement>('App name').value).toBe(''))
+    fireEvent.click(screen.getByRole('button', { name: 'I saved the token, hide it' }))
+    expect(shown()).toBeNull()
+    expect(screen.getByTestId('token-announcement').textContent).toBe('')
+  })
+
+  it('says that the name is taken, and keeps it for another try', async () => {
+    replies['POST /api/v1/tokens'] = () => [409, { detail: 'a token with this name already exists' }]
+    await openApps()
+    await add('phone')
+    expect((await screen.findByRole('alert')).textContent).toBe('a token with this name already exists')
+    expect(screen.getByLabelText<HTMLInputElement>('App name').value).toBe('phone')
+    expect(screen.queryByRole('button', { name: /hide it/ })).toBeNull()
+    // Loading the list again says nothing about the failed action.
+    const before = lists()
+    await act(() => FakeSocket.last.send({ type: 'snapshot', server_time: at(), sessions: [] }))
+    await waitFor(() => expect(lists()).toBe(before + 1))
+    expect(screen.getByRole('alert').textContent).toBe('a token with this name already exists')
+  })
+
+  it('adds an app only once, and disables the buttons meanwhile', async () => {
+    await openApps()
+    fireEvent.input(screen.getByLabelText('App name'), { target: { value: 'tablet' } })
+    const button = screen.getByRole<HTMLButtonElement>('button', { name: 'Add app' })
+    const form = button.closest('form')!
+    fireEvent.submit(form)
+    fireEvent.submit(form)
+    await waitFor(() => expect(button.disabled).toBe(true))
+    await screen.findByText(secret)
+    expect(calls.filter((c) => c === 'POST /api/v1/tokens')).toHaveLength(1)
+  })
+
+  it('says that the token may exist when creating gets no answer', async () => {
+    await openApps()
+    intercept('POST /api/v1/tokens', () => Promise.reject(new TypeError('network')))
+    const before = lists()
+    await add()
+    const alert = await screen.findByRole('alert')
+    expect(alert.textContent).toBe(
+      'Cannot reach the server. The token may still have been created: check the list, and revoke it if you did not see it.'
+    )
+    await waitFor(() => expect(lists()).toBe(before + 1))
+    expect(shown()).toBeNull()
+  })
+
+  it('drops the secret when the page is left, and puts it in no URL or storage', async () => {
+    await openApps()
+    await add()
+    await screen.findByText(secret)
+    const kept = (): string => location.href + JSON.stringify({ ...localStorage }) + JSON.stringify({ ...sessionStorage })
+    expect(kept()).not.toContain(secret)
+    expect(calls.join()).not.toContain(secret)
+    fireEvent.click(screen.getByRole('link', { name: 'Overview' }))
+    expect(document.body.textContent).not.toContain(secret)
+    fireEvent.click(screen.getByRole('link', { name: 'Apps' }))
+    await screen.findByRole('heading', { name: 'phone' })
+    expect(document.body.textContent).not.toContain(secret)
+    expect(kept()).not.toContain(secret)
+  })
+
+  it('asks before it revokes, and takes no yes at once', async () => {
+    revocable()
+    await openApps()
+    const row = rowOf('phone')
+    fireEvent.click(within(row).getByRole('button', { name: 'Revoke' }))
+    expect(within(row).getByText('The app loses access at once.')).toBeTruthy()
+    await focused(() => within(row).getByRole('button', { name: 'Keep the token' }))
+    fireEvent.click(within(row).getByRole('button', { name: 'Yes, revoke' }))
+    expect(calls).not.toContain('DELETE /api/v1/tokens/1')
+    fireEvent.click(within(row).getByRole('button', { name: 'Keep the token' }))
+    await focused(() => row)
+    expect(calls).not.toContain('DELETE /api/v1/tokens/1')
+  })
+
+  it('revokes after the confirmation, and moves the focus on', async () => {
+    revocable()
+    await openApps()
+    await revoke('phone')
+    await waitFor(() => expect(screen.queryByRole('heading', { name: 'phone' })).toBeNull())
+    expect(calls).toContain('DELETE /api/v1/tokens/1')
+    // To the row that took its place, and to the page's title when none is left.
+    await focused(() => rowOf('tablet'))
+    await revoke('tablet')
+    await focused(() => screen.getByRole('heading', { level: 1, name: 'Apps' }))
+    expect(screen.getByText('No apps yet. Add one to get its token.')).toBeTruthy()
+  })
+
+  it('hides the shown secret of a revoked token', async () => {
+    revocable()
+    await openApps()
+    await add()
+    await screen.findByText(secret)
+    await revoke('tablet')
+    await waitFor(() => expect(shown()).toBeNull())
+  })
+
+  it('drops a token that turns out to be revoked already', async () => {
+    revocable()
+    await openApps()
+    replies['DELETE /api/v1/tokens/1']!()
+    replies['DELETE /api/v1/tokens/1'] = () => [404, { detail: 'not found' }]
+    await revoke('phone')
+    await waitFor(() => expect(screen.queryByRole('heading', { name: 'phone' })).toBeNull())
+    expect(screen.getByRole('alert').textContent).toBe('not found')
+  })
+
+  it('never replaces a newer list by an older answer', async () => {
+    await openApps()
+    let release = (): void => {}
+    let held = false
+    intercept('GET /api/v1/tokens', async (answer) => {
+      if (!held) {
+        held = true
+        await new Promise<void>((r) => (release = r))
+      }
+
+      return answer
+    })
+    const snapshot = () => act(() => FakeSocket.last.send({ type: 'snapshot', server_time: at(), sessions: [] }))
+    await snapshot()
+    await waitFor(() => expect(held).toBe(true))
+    replies['GET /api/v1/tokens'] = () => [200, { tokens: apiTokens.tokens.slice(1) }]
+    await snapshot()
+    await waitFor(() => expect(screen.queryByRole('heading', { name: 'phone' })).toBeNull())
+    await act(() => release())
+    await act(() => new Promise((r) => setTimeout(r, 20)))
+    expect(screen.queryByRole('heading', { name: 'phone' })).toBeNull()
+  })
+
+  it('loads the list again every minute and after a reconnect', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    await openApps()
+    let before = lists()
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(60_000)
+    })
+    expect(lists()).toBe(before + 1)
+    before = lists()
+    await act(() => FakeSocket.last.send({ type: 'snapshot', server_time: at(), sessions: [] }))
+    await waitFor(() => expect(lists()).toBe(before + 1))
+  })
+})

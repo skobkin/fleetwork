@@ -1026,7 +1026,8 @@ pre {
   flex: 0 1 20rem;
 }
 
-.machine .meta {
+.machine .meta,
+.app .meta {
   margin: 0.25rem 0 0.75rem;
 }
 

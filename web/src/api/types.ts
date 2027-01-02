@@ -130,6 +130,20 @@ export interface MachineKey {
   key: string
 }
 
+/** The token of an app. Its secret is not kept. */
+export interface APIToken {
+  id: number
+  name: string
+  prefix: string
+  created_at: string
+  last_used_at: string | null
+}
+
+export interface APITokenSecret {
+  token: APIToken
+  secret: string
+}
+
 export type WSMessage =
   | { type: 'snapshot'; server_time: string; sessions: Summary[] }
   | { type: 'session'; server_time: string; session: Summary }
