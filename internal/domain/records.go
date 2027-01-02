@@ -36,6 +36,15 @@ type SessionDetail struct {
 	Events []Event // newest first
 }
 
+// APIToken is what an app authenticates with to read the API.
+type APIToken struct {
+	ID         int64
+	Name       string
+	Prefix     string // of the secret, to tell the tokens apart
+	CreatedAt  time.Time
+	LastUsedAt *time.Time
+}
+
 // UISession is a signed-in browser.
 type UISession struct {
 	Fingerprint string // of the password hash it was created under

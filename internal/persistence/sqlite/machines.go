@@ -13,17 +13,28 @@ import (
 	"fleetwork/internal/hookproto"
 )
 
-const maxMachineName = 100
+const maxName = 100
+
+// checkName trims the name of a machine or a token and refuses one that could
+// not be shown as it is.
+func checkName(name string) (string, error) {
+	name = strings.TrimSpace(name)
+	if name == "" || !utf8.ValidString(name) || utf8.RuneCountInString(name) > maxName ||
+		strings.ContainsFunc(name, unicode.IsControl) || strings.ContainsFunc(name, hookproto.Invisible) {
+		return "", ErrInvalidName
+	}
+
+	return name, nil
+}
 
 // CreateMachine adds a machine with its first key.
 func (s *Store) CreateMachine(ctx context.Context, name, prefix string, hash [32]byte, now time.Time) (Machine, error) {
-	name = strings.TrimSpace(name)
-	if name == "" || !utf8.ValidString(name) || utf8.RuneCountInString(name) > maxMachineName ||
-		strings.ContainsFunc(name, unicode.IsControl) || strings.ContainsFunc(name, hookproto.Invisible) {
-		return Machine{}, ErrInvalidName
+	name, err := checkName(name)
+	if err != nil {
+		return Machine{}, err
 	}
 	var out Machine
-	err := s.transaction(ctx, func(tx *sql.Tx) error {
+	err = s.transaction(ctx, func(tx *sql.Tx) error {
 		res, err := tx.ExecContext(ctx, `INSERT INTO machines (name, key_prefix, key_hash, created_at)
 			VALUES (?, ?, ?, ?) ON CONFLICT (name) DO NOTHING`, name, prefix, hash[:], nanos(now))
 		if err != nil {

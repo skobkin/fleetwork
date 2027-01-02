@@ -476,7 +476,7 @@ func TestUpgradeKeepsSessions(t *testing.T) {
 		t.Errorf("after the upgrade: %+v", got)
 	}
 	var version int
-	if err := s.read.QueryRowContext(ctx, "PRAGMA user_version").Scan(&version); err != nil || version != 3 {
+	if err := s.read.QueryRowContext(ctx, "PRAGMA user_version").Scan(&version); err != nil || version != 4 {
 		t.Errorf("schema version %d, %v", version, err)
 	}
 }
@@ -534,7 +534,7 @@ func TestUpgradeFromVersionTwo(t *testing.T) {
 func TestNewerSchemaIsRefused(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "f.db")
 	s := openStore(t, path)
-	if _, err := s.write.ExecContext(ctx, "PRAGMA user_version = 4"); err != nil {
+	if _, err := s.write.ExecContext(ctx, "PRAGMA user_version = 5"); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := Open(ctx, path); err == nil || !strings.Contains(err.Error(), "newer than this program") {

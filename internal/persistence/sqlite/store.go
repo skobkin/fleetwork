@@ -1,4 +1,4 @@
-// Package sqlite stores machines, sessions and UI sessions.
+// Package sqlite stores machines, sessions, UI sessions and API tokens.
 //
 // Writes go through one connection, so they are serialised inside the process;
 // other processes on the same file (the keys command) are waited for.
@@ -29,6 +29,8 @@ type (
 	Machine = domain.Machine
 	// UISession is a signed-in browser.
 	UISession = domain.UISession
+	// APIToken is the token of an app that reads the API.
+	APIToken = domain.APIToken
 )
 
 // MachineKey is a machine with the hash of its current key.
@@ -44,7 +46,8 @@ var (
 	ErrTooManySessions = errors.New("the machine has too many open sessions")
 	ErrMachineRevoked  = errors.New("the machine's key is revoked")
 	ErrMachineExists   = errors.New("a machine with this name already exists")
-	ErrInvalidName     = errors.New("the machine name must be 1 to 100 characters without control or invisible characters")
+	ErrTokenExists     = errors.New("a token with this name already exists")
+	ErrInvalidName     = errors.New("the name must be 1 to 100 characters without control or invisible characters")
 )
 
 const (
