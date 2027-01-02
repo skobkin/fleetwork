@@ -240,6 +240,20 @@ func TestDoctorKeyFromVariable(t *testing.T) {
 	}
 }
 
+// An app's token pasted into the address is a secret too.
+func TestDoctorMasksAnAppToken(t *testing.T) {
+	const token = "fwa_abcdefgh_SECRETTOKENSECRETTOKEN"
+	srv := doctorServer(t, "v1.0.0")
+	e := newTestEnv(t, srv.URL)
+	setUp(t, e, srv.URL)
+	if err := SaveConfig(e.env(), Config{URL: srv.URL + "/" + token, Key: testKey}); err != nil {
+		t.Fatal(err)
+	}
+	if _, out := doctor(e); !strings.Contains(out, "[key]") || strings.Contains(out, "SECRETTOKEN") {
+		t.Errorf("the token was printed:\n%s", out)
+	}
+}
+
 // Settings files are the user's, and a key can end up anywhere in them.
 func TestDoctorNeverPrintsWhatItReads(t *testing.T) {
 	const marker = "XMARKERX9"

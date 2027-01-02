@@ -26,7 +26,9 @@ const (
 	pluginPrefix  = "fleetwork@"
 )
 
-var keyShaped = regexp.MustCompile(`fw_[A-Za-z0-9_-]{9,}`)
+// keyShaped matches machine keys and the tokens of apps, which someone may
+// paste in a key's place.
+var keyShaped = regexp.MustCompile(`fwa?_[A-Za-z0-9_-]{9,}`)
 
 // address is what of a URL may be shown: scheme, host and path.
 func address(raw string) string {
