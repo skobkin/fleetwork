@@ -13,6 +13,8 @@ import (
 	"time"
 
 	"fleetwork/internal/app"
+	"fleetwork/internal/auth/apitoken"
+	"fleetwork/internal/persistence/sqlite"
 )
 
 // stacks is what every goroutine is doing.
@@ -150,6 +152,50 @@ func TestBackgroundWorkOutlastsTheContext(t *testing.T) {
 	}
 	if inStacks("app.(*App).cleanUp(") > 0 {
 		t.Error("the work goes on after Close")
+	}
+}
+
+// A request that outlasted the shutdown must not leave its watcher behind.
+func TestCloseEndsTheTokenWatcher(t *testing.T) {
+	db, clock := dbPath(t), newClock()
+	a, err := app.New(t.Context(), loadConfig(t, "https://fw.example.com", db, password), clock.Now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = a.Close() })
+	other, err := sqlite.Open(t.Context(), db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = other.Close() }()
+	token, prefix, hash, err := apitoken.Generate()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := other.CreateAPIToken(t.Context(), "phone", prefix, hash, clock.Now()); err != nil {
+		t.Fatal(err)
+	}
+	// A connection whose request never ends.
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	watched := false
+	r := httptest.NewRequestWithContext(ctx, "GET", "/api/v1/ws", nil)
+	r.Header.Set("Authorization", "Bearer "+token)
+	app.Tokens(a).Or(func(next http.Handler) http.Handler { return next })(
+		http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+			app.Tokens(a).WatchRequest(r)
+			watched = true
+		})).ServeHTTP(httptest.NewRecorder(), r)
+	const watching = "apitoken.(*Auth).follow("
+	if !watched {
+		t.Fatal("the token was refused")
+	}
+	waitUntil(t, "the watcher", func() bool { return inStacks(watching) > 0 })
+	if err := a.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if inStacks(watching) > 0 {
+		t.Error("the watcher goes on after Close")
 	}
 }
 

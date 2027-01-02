@@ -4,7 +4,12 @@ import (
 	"context"
 	"net/http"
 	"time"
+
+	"fleetwork/internal/auth/apitoken"
 )
+
+// Tokens is the check of the apps' tokens.
+func Tokens(a *App) *apitoken.Auth { return a.tokens }
 
 // Sweep runs the sweep that Start repeats.
 func Sweep(ctx context.Context, a *App) error { return a.sessions.Sweep(ctx) }
